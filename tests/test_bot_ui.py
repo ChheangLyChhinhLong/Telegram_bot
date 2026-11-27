@@ -23,6 +23,7 @@ from app.bot import (
     catalog_button_style,
     complete_wallet_deposit,
     custom_emoji_entity_data,
+    custom_emoji_button_label,
     delete_broadcast_source,
     delete_replaced_message,
     deliver_order,
@@ -104,6 +105,43 @@ def test_custom_emoji_entities_survive_trim_and_render_with_utf16_offsets():
         'A<tg-emoji emoji-id="5368324170671202286">🌟</tg-emoji>'
     )
     assert admin_text_html("𝐇𝐞𝐥𝐥𝐨 😀") == "𝐇𝐞𝐥𝐥𝐨 😀"
+
+
+def test_premium_emoji_becomes_catalog_button_icon_without_duplicate_fallback():
+    label, emoji_id = custom_emoji_button_label(
+        "🌟 INNOVA CHEAT",
+        [
+            {
+                "type": "custom_emoji",
+                "offset": 0,
+                "length": 2,
+                "custom_emoji_id": "5368324170671202286",
+            }
+        ],
+    )
+
+    button = bot_module.InlineKeyboardButton(
+        text=label,
+        icon_custom_emoji_id=emoji_id,
+        callback_data="catalog:1",
+    )
+
+    assert button.text == "INNOVA CHEAT"
+    assert button.icon_custom_emoji_id == "5368324170671202286"
+    assert button.model_dump(exclude_none=True)["icon_custom_emoji_id"] == (
+        "5368324170671202286"
+    )
+    assert custom_emoji_button_label(
+        "Name 🌟",
+        [
+            {
+                "type": "custom_emoji",
+                "offset": 5,
+                "length": 2,
+                "custom_emoji_id": "5368324170671202286",
+            }
+        ],
+    ) == ("Name 🌟", None)
 
 
 def test_welcome_text_escapes_profile_data_and_includes_telegram_id():
@@ -863,7 +901,19 @@ def test_shop_catalog_buttons_reflect_stock_across_all_packages():
     async def run_test():
         user_id = 7654399
         categories = [
-            {"id": "available", "name": "Available", "description": ""},
+            {
+                "id": "available",
+                "name": "🌟 Available",
+                "name_entities": [
+                    {
+                        "type": "custom_emoji",
+                        "offset": 0,
+                        "length": 2,
+                        "custom_emoji_id": "5368324170671202286",
+                    }
+                ],
+                "description": "",
+            },
             {"id": "empty", "name": "Empty", "description": ""},
             {"id": "no-packages", "name": "No packages", "description": ""},
         ]
@@ -919,6 +969,11 @@ def test_shop_catalog_buttons_reflect_stock_across_all_packages():
             assert [
                 row[0].style for row in markup.inline_keyboard[:3]
             ] == ["success", "danger", "danger"]
+            assert markup.inline_keyboard[0][0].text == "Available"
+            assert (
+                markup.inline_keyboard[0][0].icon_custom_emoji_id
+                == "5368324170671202286"
+            )
             assert store.available_stock.await_count == 3
             message.delete.assert_awaited_once()
             assert bot_module.active_screen_messages[user_id] is sent
@@ -958,7 +1013,15 @@ def test_catalog_media_is_shown_before_the_package_list(monkeypatch):
                 return_value=[
                     {
                         "id": "package-1",
-                        "name": "Package",
+                        "name": "🌟 Package",
+                        "name_entities": [
+                            {
+                                "type": "custom_emoji",
+                                "offset": 0,
+                                "length": 2,
+                                "custom_emoji_id": "5368324170671202286",
+                            }
+                        ],
                         "price": "1.00",
                         "reseller_price": "0.80",
                     }
@@ -1000,6 +1063,11 @@ def test_catalog_media_is_shown_before_the_package_list(monkeypatch):
             screen_message.answer.assert_awaited_once()
             screen_message.edit_text.assert_not_awaited()
             markup = screen_message.answer.await_args.kwargs["reply_markup"]
+            assert markup.inline_keyboard[0][0].text.startswith("Package •")
+            assert (
+                markup.inline_keyboard[0][0].icon_custom_emoji_id
+                == "5368324170671202286"
+            )
             assert markup.inline_keyboard[0][0].callback_data == "p:package-1:0:3"
             assert markup.inline_keyboard[-1][0].callback_data == "shop:catalogs:3"
             assert bot_module.active_screen_auxiliary_message_ids[user_id] == [1201]
@@ -1904,10 +1972,36 @@ def test_stock_import_selects_catalog_before_package():
             return query
 
         categories_query = query_with_data(
-            [{"id": "catalog-123", "name": "Catalog 1"}]
+            [
+                {
+                    "id": "catalog-123",
+                    "name": "🌟 Catalog 1",
+                    "name_entities": [
+                        {
+                            "type": "custom_emoji",
+                            "offset": 0,
+                            "length": 2,
+                            "custom_emoji_id": "5368324170671202286",
+                        }
+                    ],
+                }
+            ]
         )
         products_query = query_with_data(
-            [{"id": "package-456", "name": "Package 1"}]
+            [
+                {
+                    "id": "package-456",
+                    "name": "🌟 Package 1",
+                    "name_entities": [
+                        {
+                            "type": "custom_emoji",
+                            "offset": 0,
+                            "length": 2,
+                            "custom_emoji_id": "5368324170671202286",
+                        }
+                    ],
+                }
+            ]
         )
         client = SimpleNamespace(
             table=Mock(side_effect=[categories_query, products_query])
@@ -1950,6 +2044,8 @@ def test_stock_import_selects_catalog_before_package():
             "Choose a product list for the stock import:"
         )
         assert catalog_buttons[0].callback_data == "admin:upload:catalog:catalog-123"
+        assert catalog_buttons[0].text == "Catalog 1"
+        assert catalog_buttons[0].icon_custom_emoji_id == "5368324170671202286"
         assert catalog_buttons[-1].callback_data == "admin"
 
         package_prompt = SimpleNamespace(edit_text=AsyncMock())
@@ -1972,6 +2068,8 @@ def test_stock_import_selects_catalog_before_package():
             "Choose a product package for the stock import:"
         )
         assert package_buttons[0].callback_data == "au:package-456"
+        assert package_buttons[0].text == "Package 1"
+        assert package_buttons[0].icon_custom_emoji_id == "5368324170671202286"
         assert package_buttons[-1].callback_data == "admin:upload"
 
         bot_module.router.callback_query.handlers[:] = callback_handlers

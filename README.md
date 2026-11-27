@@ -141,7 +141,7 @@ Webhook និង ABA deep link ត្រូវការអាសយដ្ឋា
 
 តម្លៃទាំងពីរត្រូវធំជាងសូន្យ។ តម្លៃ Reseller អាចស្មើ ឬខ្ពស់ជាងតម្លៃអតិថិជនបាន។ Media ជាជម្រើស ហើយកំណត់តែម្តងនៅ Catalog ដើម្បីប្រើរួមសម្រាប់ Packages ទាំងអស់។ អ្នកអាចផ្ញើរូបភាព, វីដេអូ, GIF ឬឯកសារ; Bot upload file ទៅ Cloudinary ហើយ Supabase រក្សាទុក HTTPS URL។ Telegram post link ដែល paste នឹងរក្សាទុកជាតំណដើម ហើយត្រូវប្រាកដថា Bot អាចចូល source chat/channel បាន។ Catalog media បង្ហាញជាមួយបញ្ជី Packages និងទំព័រលម្អិតរបស់ Package; Wizard Package មិនមានជំហាន Media ដាច់ដោយឡែកទៀតទេ។
 
-ឈ្មោះ និងព័ត៌មានលម្អិតអាចមាន Unicode fancy fonts និង emoji។ Telegram Premium custom emoji ត្រូវបានរក្សាទុក និងបង្ហាញក្នុងសារ; ក្នុង inline keyboard វាបង្ហាញជា emoji ធម្មតា។ អត្ថបទដែល Admin បញ្ចូលជាឈ្មោះ Catalog/Package នឹងប្រើជាអក្សរ button ទាំងមូល ដោយមិនបន្ថែម emoji prefix ដោយស្វ័យប្រវត្តិ។
+ឈ្មោះ និងព័ត៌មានលម្អិតអាចមាន Unicode fancy fonts និង emoji។ Telegram Premium custom emoji ត្រូវបានរក្សាទុក និងបង្ហាញក្នុងសារ។ សម្រាប់ប៊ូតុង Catalog/Package, Premium emoji ដែលដាក់នៅដើមឈ្មោះនឹងបង្ហាញជារូបតំណាង button ហើយមិនស្ទួន fallback emoji ក្នុងអក្សរទេ; custom emoji ផ្សេងទៀតនៅក្នុងឈ្មោះបង្ហាញជា fallback ធម្មតា។ អត្ថបទដែល Admin បញ្ចូលជាឈ្មោះ Catalog/Package នឹងប្រើជាអក្សរ button ទាំងមូល ដោយមិនបន្ថែម emoji prefix ដោយស្វ័យប្រវត្តិ។
 
 សារ និង Media ក្រោយ Order កំណត់តែម្តងតាម **Edit product list** ហើយប្រើដូចគ្នាសម្រាប់កញ្ចប់ទំនិញទាំងអស់ក្នុងបញ្ជីនោះ។ នៅជំហានមាតិកាក្រោយ Order តែមួយ អាចផ្ញើអត្ថបទធម្មតា ឬផ្ញើរូបភាព, វីដេអូ, GIF ឬឯកសារដែលមាន caption ដើម្បីភ្ជាប់អត្ថបទនិង media; ចុច **Save content** ដើម្បីរក្សាទុក។ Bot upload media ទៅ Cloudinary ហើយផ្ញើក្រោយទូទាត់ជោគជ័យ មុនពេលផ្ញើ Digital Key/Code។ Digital Key ឬ Code បញ្ចូលតាម **Add stock/Import stock (.txt)** សម្រាប់កញ្ចប់ទំនិញនីមួយៗ; Bot រក្សាទុកជាទម្រង់ encrypted និងផ្ញើតាមចំនួនដែលបានទិញ។
 

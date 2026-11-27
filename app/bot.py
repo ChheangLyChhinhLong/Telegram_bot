@@ -1444,6 +1444,30 @@ def admin_text_html(
     return "".join(parts)
 
 
+def custom_emoji_button_label(
+    text: str, entities: list[dict[str, Any]] | None = None
+) -> tuple[str, str | None]:
+    leading_entity = next(
+        (
+            entity
+            for entity in entities or []
+            if entity.get("type") == "custom_emoji"
+            and entity.get("offset") == 0
+            and entity.get("custom_emoji_id")
+        ),
+        None,
+    )
+    if not leading_entity:
+        return text, None
+    end = _utf16_offset_to_index(text, leading_entity["length"])
+    if end <= 0:
+        raise ValueError("Invalid leading custom emoji entity")
+    label = text[end:].lstrip()
+    if not label:
+        label = text[:end]
+    return label, str(leading_entity["custom_emoji_id"])
+
+
 def payment_qr(payment: dict[str, Any]) -> BufferedInputFile | str:
     qr_string = payment.get("qr_string")
     if qr_string:
@@ -3080,16 +3104,23 @@ def register_handlers(
                 for products in products_by_catalog
             )
         )
-        rows = [
-            [
-                InlineKeyboardButton(
-                    text=item["name"],
-                    callback_data=f"c:{item['id']}:{page}",
-                    style=catalog_button_style(stock_counts),
-                )
-            ]
-            for item, stock_counts in zip(visible_categories, stock_counts_by_catalog)
-        ]
+        rows = []
+        for item, stock_counts in zip(
+            visible_categories, stock_counts_by_catalog
+        ):
+            button_name, custom_emoji_id = custom_emoji_button_label(
+                item["name"], item.get("name_entities")
+            )
+            rows.append(
+                [
+                    InlineKeyboardButton(
+                        text=button_name,
+                        icon_custom_emoji_id=custom_emoji_id,
+                        callback_data=f"c:{item['id']}:{page}",
+                        style=catalog_button_style(stock_counts),
+                    )
+                ]
+            )
         navigation = pagination_row(page, page_count, "shop:catalogs", language)
         if navigation:
             rows.append(navigation)
@@ -3171,10 +3202,14 @@ def register_handlers(
         for item, stock in zip(visible_products, stock_counts):
             stock_label = str(stock) if stock else copy(language, "អស់ស្តុក", "Out")
             price = product_price(item, is_reseller)
+            button_name, custom_emoji_id = custom_emoji_button_label(
+                item["name"], item.get("name_entities")
+            )
             rows.append(
                 [
                     InlineKeyboardButton(
-                            text=f"{item['name']} • {money(price)} ({stock_label})",
+                        text=f"{button_name} • {money(price)} ({stock_label})",
+                        icon_custom_emoji_id=custom_emoji_id,
                         callback_data=(
                             f"p:{item['id']}:{page}:{catalog_page}"
                         ),
@@ -6054,14 +6089,20 @@ def register_handlers(
             .execute()
         )
         categories = result.data or []
-        rows = [
-            [
-                InlineKeyboardButton(
-                    text=item["name"], callback_data=f"ac:{item['id']}"
-                )
-            ]
-            for item in categories
-        ]
+        rows = []
+        for item in categories:
+            button_name, custom_emoji_id = custom_emoji_button_label(
+                item["name"], item.get("name_entities")
+            )
+            rows.append(
+                [
+                    InlineKeyboardButton(
+                        text=button_name,
+                        icon_custom_emoji_id=custom_emoji_id,
+                        callback_data=f"ac:{item['id']}",
+                    )
+                ]
+            )
         rows.extend(
             [
                 [
@@ -6133,7 +6174,7 @@ def register_handlers(
             return
         result = (
             await store.client.table("products")
-            .select("id,name")
+            .select("id,name,name_entities")
             .eq("category_id", category_id)
             .eq("active", True)
             .order("sort_order")
@@ -6143,16 +6184,21 @@ def register_handlers(
         stock_counts = await asyncio.gather(
             *(store.available_stock(item["id"]) for item in products)
         )
-        rows = [
-            [
-                InlineKeyboardButton(
-                    text=f"{item['name'][:40]} · {stock} {copy(language, 'នៅសល់', 'available')}",
-                    callback_data=f"ap:{item['id']}",
-                    style=stock_button_style(stock),
-                )
-            ]
-            for item, stock in zip(products, stock_counts)
-        ]
+        rows = []
+        for item, stock in zip(products, stock_counts):
+            button_name, custom_emoji_id = custom_emoji_button_label(
+                item["name"], item.get("name_entities")
+            )
+            rows.append(
+                [
+                    InlineKeyboardButton(
+                        text=f"{button_name[:40]} · {stock} {copy(language, 'នៅសល់', 'available')}",
+                        icon_custom_emoji_id=custom_emoji_id,
+                        callback_data=f"ap:{item['id']}",
+                        style=stock_button_style(stock),
+                    )
+                ]
+            )
         rows.extend(admin_category_actions(category_id, language))
         product_summary = (
             f"📦 {copy(language, 'កញ្ចប់ទំនិញសកម្ម៖', 'Active product packages:')} {len(products)}"
@@ -7618,21 +7664,26 @@ def register_handlers(
             return
         result = (
             await store.client.table("categories")
-            .select("id,name")
+            .select("id,name,name_entities")
             .eq("active", True)
             .order("sort_order")
             .execute()
         )
         categories = result.data or []
-        rows = [
-            [
-                InlineKeyboardButton(
-                    text=item["name"],
-                    callback_data=f"admin:upload:catalog:{item['id']}",
-                )
-            ]
-            for item in categories
-        ]
+        rows = []
+        for item in categories:
+            button_name, custom_emoji_id = custom_emoji_button_label(
+                item["name"], item.get("name_entities")
+            )
+            rows.append(
+                [
+                    InlineKeyboardButton(
+                        text=button_name,
+                        icon_custom_emoji_id=custom_emoji_id,
+                        callback_data=f"admin:upload:catalog:{item['id']}",
+                    )
+                ]
+            )
         rows.append(back_button("admin", language))
         await callback.message.edit_text(
             copy(
@@ -7652,17 +7703,27 @@ def register_handlers(
         category_id = callback.data.removeprefix("admin:upload:catalog:")
         result = (
             await store.client.table("products")
-            .select("id,name")
+            .select("id,name,name_entities")
             .eq("category_id", category_id)
             .eq("active", True)
             .order("sort_order")
             .execute()
         )
         products = result.data or []
-        rows = [
-            [InlineKeyboardButton(text=item["name"], callback_data=f"au:{item['id']}")]
-            for item in products
-        ]
+        rows = []
+        for item in products:
+            button_name, custom_emoji_id = custom_emoji_button_label(
+                item["name"], item.get("name_entities")
+            )
+            rows.append(
+                [
+                    InlineKeyboardButton(
+                        text=button_name,
+                        icon_custom_emoji_id=custom_emoji_id,
+                        callback_data=f"au:{item['id']}",
+                    )
+                ]
+            )
         rows.append(back_button("admin:upload", language))
         await callback.message.edit_text(
             copy(
