@@ -25,11 +25,12 @@ from app.bot import (
 )
 from app.config import get_settings
 from app.payments import KHQRPayGateway, verify_webhook_signature
+from app.premium_emoji import PremiumEmojiSession
 from app.store import Store
 
 logging.basicConfig(level=logging.INFO)
 settings = get_settings()
-bot = Bot(settings.bot_token)
+bot = Bot(settings.bot_token, session=PremiumEmojiSession())
 dispatcher = Dispatcher()
 payments = KHQRPayGateway(
     settings.khqrpay_aba_api_key,
