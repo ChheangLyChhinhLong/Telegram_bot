@@ -63,6 +63,27 @@ class Store:
     def __init__(self, client: AsyncClient) -> None:
         self.client = _RetryingSupabaseClient(client)
 
+    @staticmethod
+    def _missing_catalog_entity_column(error: Exception) -> bool:
+        message = str(error)
+        return "42703" in message and (
+            "name_entities" in message
+            or "description_entities" in message
+            or "delivery_message_entities" in message
+        )
+
+    @staticmethod
+    def _with_empty_entity_fields(rows: Any) -> Any:
+        if isinstance(rows, dict):
+            rows = dict(rows)
+            rows.setdefault("name_entities", [])
+            rows.setdefault("description_entities", [])
+            rows.setdefault("delivery_message_entities", [])
+            return rows
+        if isinstance(rows, list):
+            return [Store._with_empty_entity_fields(row) for row in rows]
+        return rows
+
     async def upsert_user(self, telegram_id: int, username: str | None, first_name: str, language: str) -> None:
         await self.client.table("users").upsert(
             {
@@ -382,39 +403,74 @@ class Store:
         return result.data
 
     async def category_by_name(self, name: str) -> dict[str, Any] | None:
-        result = await (
-            self.client.table("categories")
-            .select("id,name,name_entities,description,description_entities")
-            .ilike("name", name)
-            .eq("active", True)
-            .maybe_single()
-            .execute()
-        )
-        return result.data
+        try:
+            result = await (
+                self.client.table("categories")
+                .select("id,name,name_entities,description,description_entities")
+                .ilike("name", name)
+                .eq("active", True)
+                .maybe_single()
+                .execute()
+            )
+        except Exception as exc:
+            if not self._missing_catalog_entity_column(exc):
+                raise
+            result = await (
+                self.client.table("categories")
+                .select("id,name,description")
+                .ilike("name", name)
+                .eq("active", True)
+                .maybe_single()
+                .execute()
+            )
+        return self._with_empty_entity_fields(result.data)
 
     async def categories(self) -> list[dict[str, Any]]:
-        result = await (
-            self.client.table("categories")
-            .select("id,name,name_entities,description,description_entities")
-            .eq("active", True)
-            .order("sort_order")
-            .execute()
-        )
-        return result.data
+        try:
+            result = await (
+                self.client.table("categories")
+                .select("id,name,name_entities,description,description_entities")
+                .eq("active", True)
+                .order("sort_order")
+                .execute()
+            )
+        except Exception as exc:
+            if not self._missing_catalog_entity_column(exc):
+                raise
+            result = await (
+                self.client.table("categories")
+                .select("id,name,description")
+                .eq("active", True)
+                .order("sort_order")
+                .execute()
+            )
+        return self._with_empty_entity_fields(result.data)
 
     async def category(self, category_id: str) -> dict[str, Any] | None:
-        result = await (
-            self.client.table("categories")
-            .select(
-                "id,name,name_entities,description,description_entities,media_url,"
-                "delivery_message,delivery_message_entities,delivery_media_url"
+        try:
+            result = await (
+                self.client.table("categories")
+                .select(
+                    "id,name,name_entities,description,description_entities,media_url,"
+                    "delivery_message,delivery_message_entities,delivery_media_url"
+                )
+                .eq("id", category_id)
+                .eq("active", True)
+                .maybe_single()
+                .execute()
             )
-            .eq("id", category_id)
-            .eq("active", True)
-            .maybe_single()
-            .execute()
-        )
-        return result.data
+        except Exception as exc:
+            if not self._missing_catalog_entity_column(exc):
+                raise
+            result = await (
+                self.client.table("categories")
+                .select("id,name,description,media_url,delivery_message,delivery_media_url")
+                .eq("id", category_id)
+                .eq("active", True)
+                .maybe_single()
+                .execute()
+            )
+        return self._with_empty_entity_fields(result.data)
 
     async def create_category(
         self,
@@ -482,31 +538,58 @@ class Store:
         return bool(result.data)
 
     async def products(self, category_id: str) -> list[dict[str, Any]]:
-        result = await (
-            self.client.table("products")
-            .select(
-                "id,name,name_entities,description,description_entities,price,reseller_price"
+        try:
+            result = await (
+                self.client.table("products")
+                .select(
+                    "id,name,name_entities,description,description_entities,price,reseller_price"
+                )
+                .eq("category_id", category_id)
+                .eq("active", True)
+                .order("sort_order")
+                .execute()
             )
-            .eq("category_id", category_id)
-            .eq("active", True)
-            .order("sort_order")
-            .execute()
-        )
-        return result.data
+        except Exception as exc:
+            if not self._missing_catalog_entity_column(exc):
+                raise
+            result = await (
+                self.client.table("products")
+                .select("id,name,description,price,reseller_price")
+                .eq("category_id", category_id)
+                .eq("active", True)
+                .order("sort_order")
+                .execute()
+            )
+        return self._with_empty_entity_fields(result.data)
 
     async def product(self, product_id: str) -> dict[str, Any] | None:
-        result = await (
-            self.client.table("products")
-            .select(
-                "id,category_id,name,name_entities,description,description_entities,"
-                "price,reseller_price,image_url,video_url"
+        try:
+            result = await (
+                self.client.table("products")
+                .select(
+                    "id,category_id,name,name_entities,description,description_entities,"
+                    "price,reseller_price,image_url,video_url"
+                )
+                .eq("id", product_id)
+                .eq("active", True)
+                .maybe_single()
+                .execute()
             )
-            .eq("id", product_id)
-            .eq("active", True)
-            .maybe_single()
-            .execute()
-        )
-        return result.data
+        except Exception as exc:
+            if not self._missing_catalog_entity_column(exc):
+                raise
+            result = await (
+                self.client.table("products")
+                .select(
+                    "id,category_id,name,description,price,reseller_price,"
+                    "image_url,video_url"
+                )
+                .eq("id", product_id)
+                .eq("active", True)
+                .maybe_single()
+                .execute()
+            )
+        return self._with_empty_entity_fields(result.data)
 
     async def create_product(
         self,
