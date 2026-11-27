@@ -16,17 +16,12 @@ def test_schema_stores_after_order_content_on_catalogs_and_migrates_consistent_v
     schema = (Path(__file__).parents[1] / "schema.sql").read_text(
         encoding="utf-8"
     )
-    migration = (
-        Path(__file__).parents[1] / "scripts" / "fix_catalog_delivery_columns.sql"
-    ).read_text(encoding="utf-8")
-
     assert "delivery_message text not null default ''" in schema
     assert re.search(
         r"alter table public\.categories\s+add column if not exists media_url text",
         schema,
     )
-    assert "add column if not exists media_url text" in migration
-    assert "notify pgrst, 'reload schema';" in migration
+    assert "notify pgrst, 'reload schema';" in schema
     assert re.search(
         r"alter table public\.categories\s+add column if not exists delivery_media_url text",
         schema,
@@ -89,15 +84,25 @@ def test_wallet_deposits_allow_cancellation_and_restrict_cancel_rpc():
 
 
 def test_payment_table_permission_repair_grants_service_role_access():
-    migration = (
-        Path(__file__).parents[1]
-        / "scripts"
-        / "fix_payment_table_permissions.sql"
-    ).read_text(encoding="utf-8")
+    schema = (Path(__file__).parents[1] / "schema.sql").read_text(
+        encoding="utf-8"
+    )
 
-    normalized = " ".join(migration.lower().split())
+    normalized = " ".join(schema.lower().split())
     assert (
         "grant all privileges on table public.orders, public.wallet_deposits "
         "to service_role;"
         in normalized
     )
+
+
+def test_schema_is_the_only_sql_file_and_keeps_catalog_seed_optional():
+    root = Path(__file__).parents[1]
+
+    project_sql_files = list(root.glob("*.sql")) + list(
+        (root / "scripts").rglob("*.sql")
+    )
+    assert sorted(path.name for path in project_sql_files) == ["schema.sql"]
+    schema = (root / "schema.sql").read_text(encoding="utf-8")
+    assert "-- with catalogs(name, display_order) as (" in schema
+    assert "-- end;" in schema

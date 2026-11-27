@@ -534,16 +534,102 @@ grant execute on function public.complete_wallet_deposit(uuid) to service_role;
 grant execute on function public.close_wallet_deposit(uuid, text) to service_role;
 grant execute on function public.cancel_wallet_deposit(uuid) to service_role;
 
-notify pgrst, 'reload schema';
-
-
-
 grant all on table public.users to service_role;
 grant all on table public.bot_settings to service_role;
 grant all on table public.user_wallets to service_role;
-grant all on table public.wallet_deposits to service_role;
 grant all on table public.resellers to service_role;
 grant all on table public.categories to service_role;
 grant all on table public.products to service_role;
-grant all on table public.orders to service_role;
 grant all on table public.stock_items to service_role;
+grant all privileges on table public.orders, public.wallet_deposits to service_role;
+
+-- Optional catalog seed. Uncomment this block only when these catalogs are wanted.
+-- with catalogs(name, display_order) as (
+--     values
+--         ('ABCD PANEL - NONROOT', 1),
+--         ('AIMHACK - IOS-ANDROID', 2),
+--         ('Angry Mods Root', 3),
+--         ('CTB MODS - NONROOT', 4),
+--         ('DRIP CLIENT APKMOD', 5),
+--         ('DRIP CLIENT PROXY', 6),
+--         ('Drip Client Root', 7),
+--         ('Drip Wire - IOS+Android', 8),
+--         ('Guild Glory Bot', 9),
+--         ('Hg Cheats Apkmod', 10),
+--         ('Myth Panel Android+IOS', 11),
+--         ('NINEX PANEL - NONROOT', 12),
+--         ('Phantom - Android+IOS', 13),
+--         ('Prime Hook - Apkmod', 14),
+--         ('Rapid Core Panel', 15),
+--         ('REZZX MODS - Android+IOS', 16),
+--         ('Xreg - Android+IOS', 17),
+--         ('XYZ Cheats Apk', 18),
+--         ('Zrex - Root+NonRoot', 19)
+-- ),
+-- next_order as (
+--     select coalesce(max(sort_order), -1) + 1 as first_order
+--     from public.categories
+-- )
+-- insert into public.categories (name, description, active, sort_order)
+-- select catalogs.name, '', true, next_order.first_order + catalogs.display_order - 1
+-- from catalogs
+-- cross join next_order
+-- where not exists (
+--     select 1
+--     from public.categories existing
+--     where lower(trim(existing.name)) = lower(trim(catalogs.name))
+-- )
+-- order by catalogs.display_order;
+
+-- Optional package seed for the ABCD PANEL - NONROOT catalog.
+-- Uncomment this block only after enabling the matching catalog seed above.
+-- do $$
+-- declare
+--     v_category_id uuid;
+-- begin
+--     select id
+--     into strict v_category_id
+--     from public.categories
+--     where lower(trim(name)) = lower(trim('ABCD PANEL - NONROOT'));
+--
+--     with packages(name, price, display_order) as (
+--         values
+--             ('12h', 0.43::numeric, 1),
+--             ('1 Day', 0.77::numeric, 2),
+--             ('3 Days', 1.66::numeric, 3),
+--             ('7 Days', 2.21::numeric, 4)
+--     )
+--     insert into public.products (
+--         category_id,
+--         name,
+--         description,
+--         price,
+--         reseller_price,
+--         active,
+--         sort_order
+--     )
+--     select
+--         v_category_id,
+--         packages.name,
+--         '',
+--         packages.price,
+--         packages.price,
+--         true,
+--         existing_products.last_sort_order + packages.display_order
+--     from packages
+--     cross join (
+--         select coalesce(max(sort_order), 0) as last_sort_order
+--         from public.products
+--         where category_id = v_category_id
+--     ) as existing_products
+--     where not exists (
+--         select 1
+--         from public.products existing
+--         where existing.category_id = v_category_id
+--           and lower(trim(existing.name)) = lower(trim(packages.name))
+--     )
+--     order by packages.display_order;
+-- end;
+-- $$;
+
+notify pgrst, 'reload schema';
