@@ -1134,12 +1134,7 @@ async def execute_broadcast(
     return sent, failed, cancelled
 
 
-def welcome_text(
-    user: Any,
-    language: str = "km",
-    categories: list[dict[str, Any]] | None = None,
-    bot_name: str | None = None,
-) -> str:
+def welcome_text(user: Any, language: str = "km") -> str:
     full_name = " ".join(
         part.strip()
         for part in (
@@ -1149,23 +1144,18 @@ def welcome_text(
         if part and part.strip()
     )
     full_name = html.escape(full_name or "—")
-    shop_name = html.escape(bot_name if bot_name is not None else bot_full_name)
+    telegram_id = html.escape(str(getattr(user, "id", "—")))
     if normalize_language(language) == "en":
-        greeting = f"Welcome to {shop_name}!" if shop_name else "Welcome!"
         return (
-            f"💎 <b>{greeting}</b>\n\n"
-            "📋 <b>Account information</b>\n"
-            f"└ Name: {full_name}\n\n"
-            "🔑 Buy digital keys, codes, and other digital products quickly and securely.\n\n"
-            "Choose a product from the menu below to get started."
+            f"👋<b>𝐇𝐞𝐥𝐥𝐨 {full_name} !</b>  🙏\n"
+            f"🪪<b>𝐮𝐬𝐞𝐫 𝐢𝐝 ៖</b><code> {telegram_id}</code>  "
+            "<b>𝐖𝐞𝐥𝐜𝐨𝐦𝐞 𝐭𝐨 𝐨𝐮𝐫 𝐬𝐭𝐨𝐫𝐞 𝐅𝐞𝐞𝐥 𝐟𝐫𝐞𝐞 𝐭𝐨 𝐛𝐫𝐨𝐰𝐬𝐞 "
+            "𝐨𝐮𝐫 𝐩𝐫𝐨𝐝𝐮𝐜𝐭𝐬 𝐛𝐞𝐥𝐨𝐰.</b>👇"
         )
-    greeting = f"សូមស្វាគមន៍មកកាន់ {shop_name}!" if shop_name else "សូមស្វាគមន៍!"
     return (
-        f"💎 <b>{greeting}</b>\n\n"
-        "📋 <b>ព័ត៌មានគណនី</b>\n"
-        f"└ ឈ្មោះ: {full_name}\n\n"
-        "🔑 ទិញ Digital Key, Code និងផលិតផល Digital ផ្សេងៗបានងាយស្រួល រហ័ស និងមានសុវត្ថិភាព។\n\n"
-        "សូមជ្រើសរើសផលិតផលពីម៉ឺនុយខាងក្រោម ដើម្បីចាប់ផ្តើម។"
+        f"👋<b>សួស្តី {full_name} !</b>  🙏\n"
+        f"🪪<b>លេខសម្គាល់អ្នកប្រើ៖</b><code> {telegram_id}</code>  "
+        "<b>សូមស្វាគមន៍មកកាន់ហាងរបស់យើង! សូមរីករាយក្នុងការរកមើលផលិតផលខាងក្រោម។</b>👇"
     )
 
 

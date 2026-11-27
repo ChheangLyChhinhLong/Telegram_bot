@@ -75,34 +75,27 @@ bot_module.bot_full_name = "Test Telegram Bot"
 from app.store import Store
 
 
-def test_welcome_text_escapes_profile_data_and_handles_missing_username():
+def test_welcome_text_escapes_profile_data_and_includes_telegram_id():
     user = SimpleNamespace(id=12345, first_name="<Jing>", username=None)
 
-    text = welcome_text(user, bot_name="<Jing> Digital Shop")
+    text = welcome_text(user)
 
     assert "&lt;Jing&gt;" in text
-    assert "&lt;Jing&gt; Digital Shop" in text
-    assert "12345" not in text
-    assert "└ ឈ្មោះ: &lt;Jing&gt;" in text
-    assert "Digital Key, Code" in text
-    assert "Roblox" not in text
-    assert "Account" not in text
+    assert "សួស្តី &lt;Jing&gt; !" in text
+    assert "<code> 12345</code>" in text
+    assert "សូមស្វាគមន៍មកកាន់ហាងរបស់យើង" in text
 
 
-def test_english_welcome_promotes_the_shop_and_account_screen_is_separate():
+def test_welcome_uses_full_name_and_account_screen_is_separate():
     user = SimpleNamespace(
         id=12345, first_name="Jing", last_name="Long", username="jing"
     )
 
-    text = welcome_text(user, "en", bot_name="My Digital Store")
+    text = welcome_text(user, "en")
     account = account_text(user, "2.50", "en", is_reseller=True)
 
-    assert "Welcome to My Digital Store!" in text
-    assert "12345" not in text
-    assert "Name: Jing Long" in text
-    assert "digital keys, codes, and other digital products" in text
-    assert "Choose a product from the menu below" in text
-    assert "Roblox" not in text
+    assert "𝐇𝐞𝐥𝐥𝐨 Jing Long !" in text
+    assert "<code> 12345</code>" in text
     assert "Account" in account
     assert "Full name: Jing Long" in account
     assert "Username: @jing" in account
@@ -111,7 +104,7 @@ def test_english_welcome_promotes_the_shop_and_account_screen_is_separate():
     assert "$2.50" in account
 
 
-def test_welcome_brand_comes_from_telegram_bot_full_name():
+def test_welcome_message_uses_requested_copy_not_bot_brand():
     async def run_test():
         previous_name = bot_module.bot_full_name
         bot = SimpleNamespace(
@@ -124,9 +117,11 @@ def test_welcome_brand_comes_from_telegram_bot_full_name():
 
         try:
             assert await load_bot_full_name(bot) == "My <Digital> Store"
-            assert "Welcome to My &lt;Digital&gt; Store!" in welcome_text(
+            text = welcome_text(
                 SimpleNamespace(id=12345, first_name="Jing"), "en"
             )
+            assert "𝐇𝐞𝐥𝐥𝐨 Jing !" in text
+            assert "My &lt;Digital&gt; Store" not in text
         finally:
             bot_module.bot_full_name = previous_name
 
@@ -582,9 +577,8 @@ def test_welcome_sends_the_new_shop_keyboard_and_saves_profile():
         message.answer.assert_awaited_once()
         sent_text = message.answer.call_args.args[0]
         sent_markup = message.answer.call_args.kwargs["reply_markup"]
-        assert "សូមស្វាគមន៍មកកាន់ Test Telegram Bot!" in sent_text
-        assert "12345" not in sent_text
-        assert "ឈ្មោះ: Jing" in sent_text
+        assert "សួស្តី Jing !" in sent_text
+        assert "<code> 12345</code>" in sent_text
         assert [button.text for button in sent_markup.keyboard[0]] == [
             "👤 Account",
             "💰 Add funds",
@@ -704,7 +698,7 @@ def test_welcome_uses_preloaded_language_without_a_second_database_lookup():
 
         store.user_language.assert_not_awaited()
         store.upsert_user.assert_awaited_once_with(12345, "jing", "Jing", "en")
-        assert "Welcome to Test Telegram Bot!" in message.answer.call_args.args[0]
+        assert "𝐇𝐞𝐥𝐥𝐨 Jing !" in message.answer.call_args.args[0]
 
     asyncio.run(run_test())
 
@@ -739,7 +733,7 @@ def test_immediate_welcome_replies_before_database_work():
         )
 
         message.answer.assert_awaited_once()
-        assert "Welcome to Test Telegram Bot!" in message.answer.call_args.args[0]
+        assert "𝐇𝐞𝐥𝐥𝐨 Jing !" in message.answer.call_args.args[0]
         store.user_language.assert_not_awaited()
         store.upsert_user.assert_not_awaited()
         store.bot_settings.assert_not_awaited()
@@ -809,13 +803,7 @@ def test_welcome_uses_configured_photo_preview():
 def test_welcome_keeps_categories_out_of_the_main_promo_copy():
     user = SimpleNamespace(id=12345, first_name="Jing", username="jing")
 
-    text = welcome_text(
-        user,
-        categories=[
-            {"name": "Gift Cards", "description": "Instant delivery"},
-            {"name": "VPN & Tools", "description": "Secure access"},
-        ],
-    )
+    text = welcome_text(user)
 
     assert "Gift Cards" not in text
     assert "VPN" not in text
