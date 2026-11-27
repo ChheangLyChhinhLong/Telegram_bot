@@ -5,9 +5,11 @@ from unittest.mock import AsyncMock, Mock, call
 
 import pytest
 from aiogram.exceptions import TelegramBadRequest, TelegramServerError
+from aiogram.types import MessageEntity
 
 from app.bot import (
     admin_category_actions,
+    admin_text_html,
     admin_product_actions,
     account_keyboard,
     account_text,
@@ -20,6 +22,7 @@ from app.bot import (
     checkout_payment_rows,
     catalog_button_style,
     complete_wallet_deposit,
+    custom_emoji_entity_data,
     delete_broadcast_source,
     delete_replaced_message,
     deliver_order,
@@ -73,6 +76,34 @@ import app.bot as bot_module
 
 bot_module.bot_full_name = "Test Telegram Bot"
 from app.store import Store
+
+
+def test_custom_emoji_entities_survive_trim_and_render_with_utf16_offsets():
+    source_text = "  A🌟  "
+    entity = MessageEntity(
+        type="custom_emoji",
+        offset=3,
+        length=2,
+        custom_emoji_id="5368324170671202286",
+    )
+
+    entities = custom_emoji_entity_data([entity], source_text, source_text.strip())
+
+    assert entities == [
+        {
+            "type": "custom_emoji",
+            "offset": 1,
+            "length": 2,
+            "custom_emoji_id": "5368324170671202286",
+        }
+    ]
+    assert custom_emoji_entity_data(
+        [entity], source_text, source_text
+    )[0]["offset"] == 3
+    assert admin_text_html("A🌟", entities) == (
+        'A<tg-emoji emoji-id="5368324170671202286">🌟</tg-emoji>'
+    )
+    assert admin_text_html("𝐇𝐞𝐥𝐥𝐨 😀") == "𝐇𝐞𝐥𝐥𝐨 😀"
 
 
 def test_welcome_text_escapes_profile_data_and_includes_telegram_id():
@@ -3286,6 +3317,47 @@ def test_category_creation_saves_catalog_media_and_after_order_content():
     asyncio.run(run_test())
 
 
+def test_category_creation_persists_premium_emoji_entities():
+    async def run_test():
+        query = Mock()
+        query.insert.return_value = query
+        query.execute = AsyncMock(return_value=SimpleNamespace(data=[]))
+        client = SimpleNamespace(table=Mock(return_value=query))
+        name_entities = [
+            {
+                "type": "custom_emoji",
+                "offset": 0,
+                "length": 2,
+                "custom_emoji_id": "5368324170671202286",
+            }
+        ]
+
+        await Store(client).create_category(
+            "🌟 Catalog",
+            "Stylish 𝐟𝐨𝐧𝐭",
+            "",
+            None,
+            name_entities=name_entities,
+            description_entities=[],
+            delivery_message_entities=[],
+        )
+
+        query.insert.assert_called_once_with(
+            {
+                "name": "🌟 Catalog",
+                "name_entities": name_entities,
+                "description": "Stylish 𝐟𝐨𝐧𝐭",
+                "description_entities": [],
+                "media_url": None,
+                "delivery_message": "",
+                "delivery_message_entities": [],
+                "delivery_media_url": None,
+            }
+        )
+
+    asyncio.run(run_test())
+
+
 def test_category_media_update_saves_shared_media_url():
     async def run_test():
         query = Mock()
@@ -3450,7 +3522,11 @@ def test_order_notification_details_loads_order_product_and_customer_profile():
 
         details = await Store(client).order_notification_details("order-123")
 
-        assert details["product"] == {**results["products"], "category_name": "VPN"}
+        assert details["product"] == {
+            **results["products"],
+            "category_name": "VPN",
+            "category_name_entities": [],
+        }
         assert details["customer"] == results["users"]
         assert details["credentials"] == ["KEY-1", "KEY-2"]
         queries["orders"].eq.assert_called_once_with("id", "order-123")

@@ -33,6 +33,7 @@ from aiogram.types import (
     InputMediaVideo,
     KeyboardButton,
     Message,
+    MessageEntity,
     ReplyKeyboardMarkup,
 )
 from postgrest.exceptions import APIError as SupabaseAPIError
@@ -711,11 +712,13 @@ def payment_caption(
     quantity: int,
     amount: Any,
     language: str = "en",
+    product_name_entities: list[dict[str, Any]] | None = None,
 ) -> str:
     total = f"{Decimal(str(amount)):.2f}"
     return (
         f"💳 <b>{copy(language, 'ទូទាត់ $' + total, 'Pay $' + total)}</b>\n\n"
-        f"🛍 <b>{copy(language, 'ផលិតផល៖', 'Product:')}</b> {html.escape(product_name)} x{quantity}\n"
+        f"🛍 <b>{copy(language, 'ផលិតផល៖', 'Product:')}</b> "
+        f"{admin_text_html(product_name, product_name_entities)} x{quantity}\n"
         f"💰 <b>{copy(language, 'សរុប៖', 'Total:')}</b> ${total}\n"
         f"🟢 <b>{copy(language, 'នៅសល់ត្រូវបង់៖', 'Remaining to pay:')}</b> ${total}\n"
         f"⏱ <b>{copy(language, 'ស្កេន KHQR ដើម្បីបញ្ចប់ការទូទាត់។', 'Scan KHQR to complete payment.')}</b>\n"
@@ -787,8 +790,11 @@ def order_history_text(orders: list[dict[str, Any]], language: str = "km") -> st
             )
         except ValueError:
             date_text = created_at or copy(language, "មិនស្គាល់", "Unknown")
-        product_name = html.escape(
-            str(order.get("product_name") or copy(language, "មិនស្គាល់", "Unknown"))
+        raw_product_name = str(
+            order.get("product_name") or copy(language, "មិនស្គាល់", "Unknown")
+        )
+        product_name = admin_text_html(
+            raw_product_name, order.get("product_name_entities")
         )
         status = html.escape(
             status_labels.get(order.get("status"), str(order.get("status") or "—"))
@@ -796,7 +802,7 @@ def order_history_text(orders: list[dict[str, Any]], language: str = "km") -> st
         quantity = order.get("quantity", 1)
         lines.append(
             f"📅 {html.escape(date_text)}\n"
-            f"📦 {product_name} ×{quantity} · {money(order.get('total', 0))}\n"
+            f"{product_name} ×{quantity} · {money(order.get('total', 0))}\n"
             f"📌 {copy(language, 'ស្ថានភាព', 'Status')}: {status}"
         )
     return (
@@ -1332,13 +1338,110 @@ def parse_stock_add(text: str, language: str = "km") -> tuple[str, list[str]] | 
     return parts[1], credentials
 
 
-def description_preview(description: str, language: str = "km") -> str:
+def description_preview(
+    description: str,
+    language: str = "km",
+    entities: list[dict[str, Any]] | None = None,
+) -> str:
+    if entities:
+        selected_lines: list[str] = []
+        nonempty_lines = 0
+        has_more = False
+        for line in description.splitlines(keepends=True):
+            if line.strip():
+                nonempty_lines += 1
+                if nonempty_lines > 3:
+                    has_more = True
+                    break
+            selected_lines.append(line)
+        visible_text = "".join(selected_lines)
+        if not visible_text.strip():
+            return copy(language, "មិនមានព័ត៌មានបន្ថែម។", "No additional details.")
+        if has_more:
+            visible_text += "" if visible_text.endswith(("\n", "\r")) else "\n"
+            visible_text += "• ..."
+        visible_length = len("".join(selected_lines).encode("utf-16-le")) // 2
+        visible_entities = [
+            entity
+            for entity in entities
+            if entity.get("offset", -1) + entity.get("length", 0) <= visible_length
+        ]
+        return admin_text_html(visible_text, visible_entities)
     lines = [line.strip() for line in description.splitlines() if line.strip()]
     if not lines:
         return copy(language, "មិនមានព័ត៌មានបន្ថែម។", "No additional details.")
     if len(lines) > 3:
         lines = [*lines[:3], "• ..."]
     return html.escape("\n".join(lines))
+
+
+def custom_emoji_entity_data(
+    entities: list[MessageEntity] | None,
+    source_text: str,
+    stored_text: str,
+) -> list[dict[str, Any]]:
+    if source_text == stored_text:
+        offset_shift = 0
+    else:
+        leading_whitespace = len(source_text) - len(source_text.lstrip())
+        offset_shift = len(source_text[:leading_whitespace].encode("utf-16-le")) // 2
+    stored_length = len(stored_text.encode("utf-16-le")) // 2
+    result: list[dict[str, Any]] = []
+    for entity in entities or []:
+        entity_type = getattr(entity.type, "value", entity.type)
+        if entity_type != "custom_emoji" or not entity.custom_emoji_id:
+            continue
+        start = entity.offset
+        end = start + entity.length
+        if start < offset_shift or end > offset_shift + stored_length:
+            continue
+        result.append(
+            {
+                "type": "custom_emoji",
+                "offset": start - offset_shift,
+                "length": entity.length,
+                "custom_emoji_id": entity.custom_emoji_id,
+            }
+        )
+    return result
+
+
+def _utf16_offset_to_index(text: str, offset: int) -> int:
+    encoded = text.encode("utf-16-le")
+    if offset < 0 or offset * 2 > len(encoded):
+        raise ValueError("Custom emoji entity is outside its text")
+    try:
+        return len(encoded[: offset * 2].decode("utf-16-le"))
+    except UnicodeDecodeError:
+        raise ValueError("Custom emoji entity splits a UTF-16 character") from None
+
+
+def admin_text_html(
+    text: str, entities: list[dict[str, Any]] | None = None
+) -> str:
+    custom_entities = sorted(
+        (
+            entity
+            for entity in entities or []
+            if entity.get("type") == "custom_emoji"
+        ),
+        key=lambda entity: entity["offset"],
+    )
+    parts: list[str] = []
+    cursor = 0
+    for entity in custom_entities:
+        start = _utf16_offset_to_index(text, entity["offset"])
+        end = _utf16_offset_to_index(text, entity["offset"] + entity["length"])
+        if start < cursor or end <= start or not entity.get("custom_emoji_id"):
+            raise ValueError("Invalid stored custom emoji entity")
+        parts.append(html.escape(text[cursor:start]))
+        emoji_id = html.escape(str(entity["custom_emoji_id"]), quote=True)
+        parts.append(
+            f'<tg-emoji emoji-id="{emoji_id}">{html.escape(text[start:end])}</tg-emoji>'
+        )
+        cursor = end
+    parts.append(html.escape(text[cursor:]))
+    return "".join(parts)
 
 
 def payment_qr(payment: dict[str, Any]) -> BufferedInputFile | str:
@@ -2038,10 +2141,14 @@ async def notify_stock_added(
     sent = 0
     failed = 0
     for index, (chat_id, language) in enumerate(destinations.items(), start=1):
-        category_name = html.escape(
-            str((category or {}).get("name") or "Unknown")
+        category_name = admin_text_html(
+            str((category or {}).get("name") or "Unknown"),
+            (category or {}).get("name_entities"),
         )
-        product_name = html.escape(str(product.get("name") or "Unknown"))
+        product_name = admin_text_html(
+            str(product.get("name") or "Unknown"),
+            product.get("name_entities"),
+        )
         if language == "en":
             text = (
                 "📢 <b>New stock has arrived!</b>\n\n"
@@ -2179,8 +2286,10 @@ async def notify_order_success(
         "───────────────────\n"
         f"👤 <b>អតិថិជន:</b> {customer_label}\n"
         f"🆔 <b>Telegram ID:</b> <code>{int(order['chat_id'])}</code>\n"
-        f"🛍 <b>បញ្ជីមុខទំនិញ:</b> {html.escape(str(product.get('category_name') or 'Unknown'))}\n"
-        f"📦 <b>កញ្ចប់ទំនិញ:</b> {html.escape(str(product.get('name') or 'Unknown'))} (x{quantity})\n"
+        f"🛍 <b>បញ្ជីមុខទំនិញ:</b> "
+        f"{admin_text_html(str(product.get('category_name') or 'Unknown'), product.get('category_name_entities'))}\n"
+        f"📦 <b>កញ្ចប់ទំនិញ:</b> "
+        f"{admin_text_html(str(product.get('name') or 'Unknown'), product.get('name_entities'))} (x{quantity})\n"
         "<b>🔑 បញ្ជីទំនិញ:</b>\n"
         f"{key_lines}\n"
         f"💰 <b>ចំនួនទឹកប្រាក់:</b> {money(order['total'])} ({price_type})\n"
@@ -2506,9 +2615,13 @@ async def deliver_order(
         decode_legacy_stock(value, settings.stock_encryption_key)
         for value in credentials
     ]
-    delivery_message = (delivery or {}).get("delivery_message", "").strip()
+    delivery_message = (delivery or {}).get("delivery_message", "")
+    delivery_entities = (delivery or {}).get("delivery_message_entities")
+    delivery_html = admin_text_html(delivery_message, delivery_entities)
     delivery_caption = (
-        html.escape(delivery_message) if delivery_message and len(delivery_message) <= 1024 else None
+        delivery_html
+        if delivery_message.strip() and len(delivery_message) <= 1024
+        else None
     )
     caption_sent = False
     delivery_media_reference = (delivery or {}).get("delivery_media_url")
@@ -2564,9 +2677,9 @@ async def deliver_order(
                     "Could not send after-order Cloudinary media for order %s",
                     order_id,
                 )
-    if delivery_message and not caption_sent:
+    if delivery_message.strip() and not caption_sent:
         await bot.send_message(
-            chat_id, html.escape(delivery_message), parse_mode="HTML"
+            chat_id, delivery_html, parse_mode="HTML"
         )
     key_lines = "\n".join(f"- <code>{html.escape(value)}</code>" for value in keys)
     text = (
@@ -2970,7 +3083,7 @@ def register_handlers(
         rows = [
             [
                 InlineKeyboardButton(
-                    text=f"🛍 {item['name']}",
+                    text=item["name"],
                     callback_data=f"c:{item['id']}:{page}",
                     style=catalog_button_style(stock_counts),
                 )
@@ -3037,7 +3150,7 @@ def register_handlers(
         products = await store.products(category_id)
         if not products:
             await render(
-                f"🛍 <b>{html.escape(category_data['name'])}</b>\n"
+                f"<b>{admin_text_html(category_data['name'], category_data.get('name_entities'))}</b>\n"
                 "───────────────────\n"
                 + copy(
                     language,
@@ -3061,7 +3174,7 @@ def register_handlers(
             rows.append(
                 [
                     InlineKeyboardButton(
-                        text=f"📦 {item['name']} • {money(price)} ({stock_label})",
+                            text=f"{item['name']} • {money(price)} ({stock_label})",
                         callback_data=(
                             f"p:{item['id']}:{page}:{catalog_page}"
                         ),
@@ -3079,15 +3192,22 @@ def register_handlers(
             rows.append(navigation)
         rows.append(back_button(catalog_back_target, language))
         description = (category_data.get("description") or "").strip()
-        intro = html.escape(description) if description else ""
-        text = copy(
-            language,
-            f"🛍 <b>{html.escape(category_data['name'])}</b>\n"
+        intro = (
+            admin_text_html(
+                description, category_data.get("description_entities")
+            )
+            if description
+            else ""
+        )
+        text = (
+            f"<b>{admin_text_html(category_data['name'], category_data.get('name_entities'))}</b>\n"
             "───────────────────\n"
-            f"{intro + chr(10) if intro else ''}សូមជ្រើសរើសកញ្ចប់ទំនិញខាងក្រោម៖",
-            f"🛍 <b>{html.escape(category_data['name'])}</b>\n"
-            "───────────────────\n"
-            f"{intro + chr(10) if intro else ''}Choose a product package below:",
+            f"{intro + chr(10) if intro else ''}"
+            + copy(
+                language,
+                "សូមជ្រើសរើសកញ្ចប់ទំនិញខាងក្រោម៖",
+                "Choose a product package below:",
+            )
         )
         catalog_media = category_data.get("media_url")
         if catalog_media:
@@ -3684,16 +3804,30 @@ def register_handlers(
                 ],
             ]
             if kind == "product":
+                name_html = admin_text_html(
+                    values["name"], values.get("name_entities")
+                )
+                description = values.get("description") or "-"
+                description_html = admin_text_html(
+                    description, values.get("description_entities")
+                )
                 summary = (
-                    f"📦 <b>{html.escape(values['name'])}</b>\n"
-                    f"{copy(language, 'ព័ត៌មានលម្អិត៖', 'Details:')} {html.escape(values.get('description') or '-')}\n"
+                    f"<b>{name_html}</b>\n"
+                    f"{copy(language, 'ព័ត៌មានលម្អិត៖', 'Details:')} {description_html}\n"
                     f"{copy(language, 'តម្លៃអតិថិជន៖', 'Customer price:')} {money(values['price'])}\n"
                     f"{copy(language, 'តម្លៃ Reseller៖', 'Reseller price:')} {money(values['reseller_price'])}"
                 )
             else:
+                name_html = admin_text_html(
+                    values["name"], values.get("name_entities")
+                )
+                description = values.get("description") or "-"
+                description_html = admin_text_html(
+                    description, values.get("description_entities")
+                )
                 summary = (
-                    f"🗂 <b>{html.escape(values['name'])}</b>\n"
-                    f"{copy(language, 'ព័ត៌មានលម្អិត៖', 'Details:')} {html.escape(values.get('description') or '-')}\n"
+                    f"<b>{name_html}</b>\n"
+                    f"{copy(language, 'ព័ត៌មានលម្អិត៖', 'Details:')} {description_html}\n"
                     f"{copy(language, 'Media បញ្ជីមុខទំនិញ៖', 'Catalog media:')} "
                     f"{'✅' if values.get('media_url') else '—'}\n"
                     f"{copy(language, 'មាតិកាក្រោយ Order៖', 'After-order content:')} "
@@ -3911,6 +4045,13 @@ def register_handlers(
                 return True
             if wizard.get("step") == "delivery_content" and message.caption:
                 wizard["values"]["delivery_message"] = message.caption
+                wizard["values"]["delivery_message_entities"] = (
+                    custom_emoji_entity_data(
+                        getattr(message, "caption_entities", None),
+                        message.caption,
+                        message.caption,
+                    )
+                )
             items.append(file_item)
         else:
             post_link = parse_telegram_post_link(message.text or "")
@@ -4063,6 +4204,8 @@ def register_handlers(
                     str(price),
                     values.get("description", ""),
                     reseller_price=str(reseller_price),
+                    name_entities=values.get("name_entities", []),
+                    description_entities=values.get("description_entities", []),
                 )
                 return f"ac:{wizard['category_id']}"
 
@@ -4072,6 +4215,8 @@ def register_handlers(
                 str(price),
                 str(reseller_price),
                 values.get("description", ""),
+                name_entities=values.get("name_entities", []),
+                description_entities=values.get("description_entities", []),
             )
             return f"ap:{wizard['target_id']}"
 
@@ -4085,8 +4230,13 @@ def register_handlers(
             )
         category_values = {
             "name": values["name"],
+            "name_entities": values.get("name_entities", []),
             "description": values.get("description", ""),
+            "description_entities": values.get("description_entities", []),
             "delivery_message": values.get("delivery_message", ""),
+            "delivery_message_entities": values.get(
+                "delivery_message_entities", []
+            ),
             "media_url": values.get("media_url"),
             "delivery_media_url": values.get("delivery_media_url"),
         }
@@ -4630,10 +4780,14 @@ def register_handlers(
             )
         )
         category_title = (
-            f"🛍 {html.escape(category_data['name'])}\n" if category_data else ""
+            f"{admin_text_html(category_data['name'], category_data.get('name_entities'))}\n"
+            if category_data
+            else ""
         )
         description = description_preview(
-            product_data.get("description") or "", language
+            product_data.get("description") or "",
+            language,
+            product_data.get("description_entities"),
         )
         unit_price_label = (
             copy(language, "តម្លៃឯកតា Reseller", "Reseller unit price")
@@ -4644,7 +4798,8 @@ def register_handlers(
             f"{category_title}"
             f"🛒 <b>{copy(language, 'បញ្ជាក់ការបញ្ជាទិញ', 'Order details')}</b>\n"
             "───────────────────\n"
-            f"• {copy(language, 'ផលិតផល', 'Product')}: {html.escape(product_data['name'])}\n"
+            f"• {copy(language, 'ផលិតផល', 'Product')}: "
+            f"{admin_text_html(product_data['name'], product_data.get('name_entities'))}\n"
             f"• {unit_price_label}: {money(unit_price)}\n"
             f"• {copy(language, 'ស្តុកមាន', 'Available stock')}: {stock}\n\n"
             f"<b>{copy(language, 'ព័ត៌មានលម្អិត', 'Product details')}</b>\n"
@@ -4867,6 +5022,7 @@ def register_handlers(
             int(quantity_text),
             order["total"],
             language,
+            product_data.get("name_entities"),
         )
         payment_message = await bot.send_photo(
             callback.from_user.id,
@@ -5124,7 +5280,7 @@ def register_handlers(
             return
         result = (
             await store.client.table("products")
-            .select("id,name")
+            .select("id,name,name_entities")
             .eq("active", True)
             .order("sort_order")
             .execute()
@@ -5134,7 +5290,8 @@ def register_handlers(
             *(store.available_stock(item["id"]) for item in products)
         )
         lines = [
-            f"• {html.escape(item['name'])}: {stock} {copy(language, 'នៅសល់', 'available')}"
+            f"• {admin_text_html(item['name'], item.get('name_entities', []))}: "
+            f"{stock} {copy(language, 'នៅសល់', 'available')}"
             for item, stock in zip(products, stock_counts)
         ]
         total_stock = sum(stock_counts)
@@ -5891,7 +6048,7 @@ def register_handlers(
             return
         result = (
             await store.client.table("categories")
-            .select("id,name")
+            .select("id,name,name_entities")
             .eq("active", True)
             .order("sort_order")
             .execute()
@@ -5900,7 +6057,7 @@ def register_handlers(
         rows = [
             [
                 InlineKeyboardButton(
-                    text=f"🛍 {item['name']}", callback_data=f"ac:{item['id']}"
+                    text=item["name"], callback_data=f"ac:{item['id']}"
                 )
             ]
             for item in categories
@@ -5989,7 +6146,7 @@ def register_handlers(
         rows = [
             [
                 InlineKeyboardButton(
-                    text=f"📦 {item['name'][:40]} · {stock} {copy(language, 'នៅសល់', 'available')}",
+                    text=f"{item['name'][:40]} · {stock} {copy(language, 'នៅសល់', 'available')}",
                     callback_data=f"ap:{item['id']}",
                     style=stock_button_style(stock),
                 )
@@ -6007,8 +6164,8 @@ def register_handlers(
             )
         )
         await callback.message.edit_text(
-            f"🗂 <b>{html.escape(category_data['name'])}</b>\n"
-            f"{html.escape(category_data.get('description') or '')}\n\n"
+            f"<b>{admin_text_html(category_data['name'], category_data.get('name_entities'))}</b>\n"
+            f"{admin_text_html(category_data.get('description') or '', category_data.get('description_entities'))}\n\n"
             f"{copy(language, 'Media បញ្ជីមុខទំនិញ៖', 'Catalog media:')} "
             f"{'✅' if category_data.get('media_url') else '—'} · "
             f"{copy(language, 'មាតិកាក្រោយ Order៖', 'After-order content:')} "
@@ -6040,12 +6197,12 @@ def register_handlers(
             product_data["id"], product_data["category_id"], language
         )
         await callback.message.edit_text(
-            f"📦 <b>{html.escape(product_data['name'])}</b>\n"
+            f"<b>{admin_text_html(product_data['name'], product_data.get('name_entities'))}</b>\n"
             f"ID: <code>{html.escape(product_data['id'])}</code>\n"
             f"{copy(language, 'តម្លៃអតិថិជន៖', 'Customer price:')} {money(product_data['price'])}\n"
             f"{copy(language, 'តម្លៃ Reseller៖', 'Reseller price:')} {money(product_data['reseller_price'])}\n"
             f"{copy(language, 'ស្តុកនៅសល់៖', 'Stock remaining:')} {stock}\n\n"
-            f"{html.escape(product_data.get('description') or '')}\n\n"
+            f"{admin_text_html(product_data.get('description') or '', product_data.get('description_entities'))}\n\n"
             f"{copy(language, 'បញ្ជីមុខទំនិញនេះកំណត់សារ និងមេឌៀក្រោយបញ្ជាទិញសម្រាប់កញ្ចប់ទំនិញទាំងអស់។', 'This product list sets the after-order message and media for all its product packages.')}",
             parse_mode="HTML",
             reply_markup=keyboard(rows),
@@ -6221,9 +6378,14 @@ def register_handlers(
             "step": "media",
             "values": {
                 "name": category["name"],
+                "name_entities": category.get("name_entities") or [],
                 "description": category.get("description") or "",
+                "description_entities": category.get("description_entities") or [],
                 "media_url": category.get("media_url"),
                 "delivery_message": category.get("delivery_message") or "",
+                "delivery_message_entities": (
+                    category.get("delivery_message_entities") or []
+                ),
                 "delivery_media_url": category.get("delivery_media_url"),
             },
         }
@@ -6257,7 +6419,9 @@ def register_handlers(
             "step": "name",
             "values": {
                 "name": product["name"],
+                "name_entities": product.get("name_entities") or [],
                 "description": product.get("description") or "",
+                "description_entities": product.get("description_entities") or [],
                 "price": str(product["price"]),
                 "reseller_price": str(
                     product.get("reseller_price") or product["price"]
@@ -6736,7 +6900,7 @@ def register_handlers(
                 "No stock is available. Choose “Add stock” to add new keys or codes.",
             )
         await message.edit_text(
-            f"📦 <b>{html.escape(product['name'])}</b>\n"
+            f"{admin_text_html(product['name'], product.get('name_entities', []))}\n"
             f"{copy(language, 'ស្តុកនៅសល់៖', 'Available stock:')} {total}\n\n"
             f"{entries}",
             parse_mode="HTML",
@@ -6928,7 +7092,8 @@ def register_handlers(
         global welcome_media_cache
         if not message.from_user:
             return
-        text = (message.text or "").strip()
+        raw_text = message.text or ""
+        text = raw_text.strip()
         if text.casefold().startswith("/start"):
             language = user_language_cache.get(
                 message.from_user.id,
@@ -7094,6 +7259,13 @@ def register_handlers(
                             )
                         )
                     values["delivery_message"] = "" if text == "-" else text
+                    values["delivery_message_entities"] = (
+                        []
+                        if text == "-"
+                        else custom_emoji_entity_data(
+                            getattr(message, "entities", None), raw_text, text
+                        )
+                    )
                     await show_admin_wizard(
                         message,
                         message.from_user.id,
@@ -7112,8 +7284,14 @@ def register_handlers(
                             )
                         )
                     values["name"] = text
+                    values["name_entities"] = custom_emoji_entity_data(
+                        getattr(message, "entities", None), raw_text, text
+                    )
                 elif step == "description":
                     values["description"] = text
+                    values["description_entities"] = custom_emoji_entity_data(
+                        getattr(message, "entities", None), raw_text, text
+                    )
                 elif step == "price":
                     try:
                         price = Decimal(text)
@@ -7449,7 +7627,7 @@ def register_handlers(
         rows = [
             [
                 InlineKeyboardButton(
-                    text=f"🗂 {item['name']}",
+                    text=item["name"],
                     callback_data=f"admin:upload:catalog:{item['id']}",
                 )
             ]

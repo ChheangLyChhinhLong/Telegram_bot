@@ -64,19 +64,31 @@ grant all on public.broadcast_jobs to service_role;
 create table if not exists public.categories (
     id uuid primary key default gen_random_uuid(),
     name text not null,
+    name_entities jsonb not null default '[]'::jsonb,
     description text not null default '',
+    description_entities jsonb not null default '[]'::jsonb,
     media_url text,
     delivery_message text not null default '',
+    delivery_message_entities jsonb not null default '[]'::jsonb,
     delivery_media_url text,
     active boolean not null default true,
     sort_order integer not null default 0
 );
 
+alter table public.categories
+    add column if not exists name_entities jsonb not null default '[]'::jsonb;
+alter table public.categories
+    add column if not exists description_entities jsonb not null default '[]'::jsonb;
+alter table public.categories
+    add column if not exists delivery_message_entities jsonb not null default '[]'::jsonb;
+
 create table if not exists public.products (
     id uuid primary key default gen_random_uuid(),
     category_id uuid not null references public.categories(id),
     name text not null,
+    name_entities jsonb not null default '[]'::jsonb,
     description text not null default '',
+    description_entities jsonb not null default '[]'::jsonb,
     price numeric(10, 2) not null check (price > 0),
     reseller_price numeric(10, 2),
     image_url text,
@@ -89,6 +101,10 @@ create table if not exists public.products (
     sort_order integer not null default 0
 );
 
+alter table public.products
+    add column if not exists name_entities jsonb not null default '[]'::jsonb;
+alter table public.products
+    add column if not exists description_entities jsonb not null default '[]'::jsonb;
 alter table public.products add column if not exists image_url text;
 alter table public.products add column if not exists video_url text;
 alter table public.products add column if not exists delivery_message text not null default '';

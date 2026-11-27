@@ -384,7 +384,7 @@ class Store:
     async def category_by_name(self, name: str) -> dict[str, Any] | None:
         result = await (
             self.client.table("categories")
-            .select("id,name,description")
+            .select("id,name,name_entities,description,description_entities")
             .ilike("name", name)
             .eq("active", True)
             .maybe_single()
@@ -395,7 +395,7 @@ class Store:
     async def categories(self) -> list[dict[str, Any]]:
         result = await (
             self.client.table("categories")
-            .select("id,name,description")
+            .select("id,name,name_entities,description,description_entities")
             .eq("active", True)
             .order("sort_order")
             .execute()
@@ -406,7 +406,8 @@ class Store:
         result = await (
             self.client.table("categories")
             .select(
-                "id,name,description,media_url,delivery_message,delivery_media_url"
+                "id,name,name_entities,description,description_entities,media_url,"
+                "delivery_message,delivery_message_entities,delivery_media_url"
             )
             .eq("id", category_id)
             .eq("active", True)
@@ -422,16 +423,24 @@ class Store:
         delivery_message: str,
         delivery_media_url: str | None,
         media_url: str | None = None,
+        name_entities: list[dict[str, Any]] | None = None,
+        description_entities: list[dict[str, Any]] | None = None,
+        delivery_message_entities: list[dict[str, Any]] | None = None,
     ) -> None:
-        await self.client.table("categories").insert(
-            {
-                "name": name,
-                "description": description,
-                "media_url": media_url,
-                "delivery_message": delivery_message,
-                "delivery_media_url": delivery_media_url,
-            }
-        ).execute()
+        values: dict[str, Any] = {
+            "name": name,
+            "description": description,
+            "media_url": media_url,
+            "delivery_message": delivery_message,
+            "delivery_media_url": delivery_media_url,
+        }
+        if name_entities is not None:
+            values["name_entities"] = name_entities
+        if description_entities is not None:
+            values["description_entities"] = description_entities
+        if delivery_message_entities is not None:
+            values["delivery_message_entities"] = delivery_message_entities
+        await self.client.table("categories").insert(values).execute()
 
     async def update_category(
         self,
@@ -441,16 +450,24 @@ class Store:
         delivery_message: str,
         delivery_media_url: str | None,
         media_url: str | None = None,
+        name_entities: list[dict[str, Any]] | None = None,
+        description_entities: list[dict[str, Any]] | None = None,
+        delivery_message_entities: list[dict[str, Any]] | None = None,
     ) -> None:
-        await self.client.table("categories").update(
-            {
-                "name": name,
-                "description": description,
-                "media_url": media_url,
-                "delivery_message": delivery_message,
-                "delivery_media_url": delivery_media_url,
-            }
-        ).eq("id", category_id).execute()
+        values: dict[str, Any] = {
+            "name": name,
+            "description": description,
+            "media_url": media_url,
+            "delivery_message": delivery_message,
+            "delivery_media_url": delivery_media_url,
+        }
+        if name_entities is not None:
+            values["name_entities"] = name_entities
+        if description_entities is not None:
+            values["description_entities"] = description_entities
+        if delivery_message_entities is not None:
+            values["delivery_message_entities"] = delivery_message_entities
+        await self.client.table("categories").update(values).eq("id", category_id).execute()
 
     async def update_category_media(
         self, category_id: str, media_url: str
@@ -467,7 +484,9 @@ class Store:
     async def products(self, category_id: str) -> list[dict[str, Any]]:
         result = await (
             self.client.table("products")
-            .select("id,name,description,price,reseller_price")
+            .select(
+                "id,name,name_entities,description,description_entities,price,reseller_price"
+            )
             .eq("category_id", category_id)
             .eq("active", True)
             .order("sort_order")
@@ -479,7 +498,8 @@ class Store:
         result = await (
             self.client.table("products")
             .select(
-                "id,category_id,name,description,price,reseller_price,image_url,video_url"
+                "id,category_id,name,name_entities,description,description_entities,"
+                "price,reseller_price,image_url,video_url"
             )
             .eq("id", product_id)
             .eq("active", True)
@@ -497,10 +517,12 @@ class Store:
         image_url: str | None = None,
         video_url: str | None = None,
         reseller_price: str | None = None,
+        name_entities: list[dict[str, Any]] | None = None,
+        description_entities: list[dict[str, Any]] | None = None,
     ) -> str:
         if image_url and video_url:
             raise ValueError("A product cannot have both an image and a video")
-        product_data = {
+        product_data: dict[str, Any] = {
             "category_id": category_id,
             "name": name,
             "price": price,
@@ -511,6 +533,10 @@ class Store:
             product_data["image_url"] = image_url
         if video_url:
             product_data["video_url"] = video_url
+        if name_entities is not None:
+            product_data["name_entities"] = name_entities
+        if description_entities is not None:
+            product_data["description_entities"] = description_entities
         result = await (
             self.client.table("products")
             .insert(product_data)
@@ -533,6 +559,8 @@ class Store:
         image_url: str | None = None,
         video_url: str | None = None,
         update_media: bool = False,
+        name_entities: list[dict[str, Any]] | None = None,
+        description_entities: list[dict[str, Any]] | None = None,
     ) -> None:
         values: dict[str, Any] = {
             "name": name,
@@ -543,6 +571,10 @@ class Store:
         if update_media:
             values["image_url"] = image_url
             values["video_url"] = video_url
+        if name_entities is not None:
+            values["name_entities"] = name_entities
+        if description_entities is not None:
+            values["description_entities"] = description_entities
         await self.client.table("products").update(values).eq("id", product_id).execute()
 
     async def update_product_image(self, product_id: str, image_url: str) -> bool:
@@ -744,7 +776,9 @@ class Store:
             return None
         category_result = await (
             self.client.table("categories")
-            .select("delivery_message,delivery_media_url")
+            .select(
+                "delivery_message,delivery_message_entities,delivery_media_url"
+            )
             .eq("id", product["category_id"])
             .maybe_single()
             .execute()
@@ -767,7 +801,7 @@ class Store:
             return None
         product_result = await (
             self.client.table("products")
-            .select("name,price,reseller_price,category_id")
+            .select("name,name_entities,price,reseller_price,category_id")
             .eq("id", order["product_id"])
             .maybe_single()
             .execute()
@@ -777,12 +811,15 @@ class Store:
         if category_id:
             category_result = await (
                 self.client.table("categories")
-                .select("name")
+                .select("name,name_entities")
                 .eq("id", category_id)
                 .maybe_single()
                 .execute()
             )
             product["category_name"] = (category_result.data or {}).get("name")
+            product["category_name_entities"] = (
+                category_result.data or {}
+            ).get("name_entities", [])
         user_result = await (
             self.client.table("users")
             .select("username,first_name")
@@ -834,16 +871,22 @@ class Store:
         if product_ids:
             products_result = await (
                 self.client.table("products")
-                .select("id,name")
+                .select("id,name,name_entities")
                 .in_("id", product_ids)
                 .execute()
             )
             product_names = {
-                product["id"]: product.get("name", "")
+                product["id"]: (
+                    product.get("name", ""),
+                    product.get("name_entities", []),
+                )
                 for product in (products_result.data or [])
             }
             for order in orders:
-                order["product_name"] = product_names.get(order.get("product_id"), "")
+                (
+                    order["product_name"],
+                    order["product_name_entities"],
+                ) = product_names.get(order.get("product_id"), ("", []))
         return orders, has_next
 
     async def order_history(self, chat_id: int) -> list[dict[str, Any]]:

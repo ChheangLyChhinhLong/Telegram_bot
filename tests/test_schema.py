@@ -29,6 +29,25 @@ def test_schema_stores_after_order_content_on_catalogs_and_migrates_consistent_v
     assert "count(distinct (delivery_message, delivery_media_url)) = 1" in schema
 
 
+def test_schema_stores_admin_custom_emoji_entities_for_catalog_text():
+    schema = (Path(__file__).parents[1] / "schema.sql").read_text(
+        encoding="utf-8"
+    )
+
+    for table, field in (
+        ("categories", "name_entities"),
+        ("categories", "description_entities"),
+        ("categories", "delivery_message_entities"),
+        ("products", "name_entities"),
+        ("products", "description_entities"),
+    ):
+        assert re.search(
+            rf"alter table public\.{table}\s+add column if not exists {field} "
+            r"jsonb not null default '\[\]'::jsonb",
+            schema,
+        )
+
+
 def test_set_order_payment_permissions_match_function_signature():
     schema = (Path(__file__).parents[1] / "schema.sql").read_text(
         encoding="utf-8"
