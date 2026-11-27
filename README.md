@@ -143,6 +143,8 @@ Webhook និង ABA deep link ត្រូវការអាសយដ្ឋា
 
 ឈ្មោះ និងព័ត៌មានលម្អិតអាចមាន Unicode fancy fonts និង emoji។ Telegram Premium custom emoji ត្រូវបានរក្សាទុក និងបង្ហាញក្នុងសារ។ សម្រាប់ប៊ូតុង Catalog/Package, Premium emoji ដែលដាក់នៅដើមឈ្មោះនឹងបង្ហាញជារូបតំណាង button ហើយមិនស្ទួន fallback emoji ក្នុងអក្សរទេ; custom emoji ផ្សេងទៀតនៅក្នុងឈ្មោះបង្ហាញជា fallback ធម្មតា។ អត្ថបទដែល Admin បញ្ចូលជាឈ្មោះ Catalog/Package នឹងប្រើជាអក្សរ button ទាំងមូល ដោយមិនបន្ថែម emoji prefix ដោយស្វ័យប្រវត្តិ។
 
+សម្រាប់ Premium emoji ដែលចង់ប្រើជាស្តង់ដារទូទាំង Bot មាន file កំណត់ mapping នៅ `app/constants/premium_emojis.json`។ បច្ចុប្បន្នមាន fallback emoji 57 ប្រភេទ (រាប់ពី source files ក្នុង `app/`) ហើយតម្លៃ ID ទាំងអស់ទុកទទេរង់ចាំបញ្ចូល ID ពិត។ បន្ថែម custom emoji ID ជា string value ឧទាហរណ៍ `"emoji_ids": {"🌟": "CUSTOM_EMOJI_ID_FROM_TELEGRAM"}`។ កុំប្រើអក្សរ placeholder ជា ID។ File នេះជាទីតាំងកណ្តាលសម្រាប់ mapping ប៉ុណ្ណោះ ហើយត្រូវភ្ជាប់ការបម្លែងទៅ renderer មុនពេល mapping ថ្មីមានឥទ្ធិពលលើ emoji ក្នុង code។
+
 សារ និង Media ក្រោយ Order កំណត់តែម្តងតាម **Edit product list** ហើយប្រើដូចគ្នាសម្រាប់កញ្ចប់ទំនិញទាំងអស់ក្នុងបញ្ជីនោះ។ នៅជំហានមាតិកាក្រោយ Order តែមួយ អាចផ្ញើអត្ថបទធម្មតា ឬផ្ញើរូបភាព, វីដេអូ, GIF ឬឯកសារដែលមាន caption ដើម្បីភ្ជាប់អត្ថបទនិង media; ចុច **Save content** ដើម្បីរក្សាទុក។ Bot upload media ទៅ Cloudinary ហើយផ្ញើក្រោយទូទាត់ជោគជ័យ មុនពេលផ្ញើ Digital Key/Code។ Digital Key ឬ Code បញ្ចូលតាម **Add stock/Import stock (.txt)** សម្រាប់កញ្ចប់ទំនិញនីមួយៗ; Bot រក្សាទុកជាទម្រង់ encrypted និងផ្ញើតាមចំនួនដែលបានទិញ។
 
 មុនប្រើមុខងារនេះ សូម run `schema.sql` ចុងក្រោយក្នុង Supabase SQL Editor ដើម្បីបន្ថែម catalog media និង delivery fields លើ categories។ ត្រូវកំណត់ Cloudinary credentials ក្នុង environment ដើម្បីឲ្យ Bot upload ឯកសារ។
