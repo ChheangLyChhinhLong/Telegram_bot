@@ -876,11 +876,11 @@ def test_welcome_keeps_categories_out_of_the_main_promo_copy():
     assert "VPN" not in text
 
 
-def test_quantity_limit_matches_available_stock_and_order_cap():
+def test_quantity_limit_matches_available_stock():
     assert quantity_limit(0) == 0
     assert quantity_limit(1) == 1
     assert quantity_limit(2) == 2
-    assert quantity_limit(8) == 3
+    assert quantity_limit(8) == 8
 
 
 def test_stock_buttons_are_green_when_available_and_red_when_empty():

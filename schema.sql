@@ -294,7 +294,7 @@ declare
     v_price numeric(10, 2);
     v_stock_ids uuid[];
 begin
-    if p_quantity < 1 or p_quantity > 3 then raise exception 'Quantity must be between 1 and 3'; end if;
+    if p_quantity is null or p_quantity < 1 then raise exception 'Quantity must be at least 1'; end if;
     select case
         when exists (select 1 from resellers where telegram_id = p_chat_id)
             then reseller_price
@@ -325,7 +325,7 @@ declare
     v_stock_ids uuid[];
     v_balance numeric(12, 2);
 begin
-    if p_quantity < 1 or p_quantity > 3 then raise exception 'Quantity must be between 1 and 3'; end if;
+    if p_quantity is null or p_quantity < 1 then raise exception 'Quantity must be at least 1'; end if;
 
     select balance into v_balance
     from user_wallets

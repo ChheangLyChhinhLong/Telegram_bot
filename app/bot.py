@@ -1209,7 +1209,7 @@ def account_text(
 
 
 def quantity_limit(stock: int) -> int:
-    return max(0, min(3, stock))
+    return max(0, stock)
 
 
 def stock_button_style(stock: int) -> str:

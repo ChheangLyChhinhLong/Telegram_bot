@@ -31,14 +31,22 @@ for _emoji, _emoji_id in _MAPPING_DATA["emoji_ids"].items():
         raise ValueError(f"Invalid Premium emoji ID for {_emoji!r}")
     PREMIUM_EMOJI_IDS[_emoji] = _emoji_id
 
+_EMOJI_IDS_BY_TEXT: dict[str, str] = {}
+for _emoji, _emoji_id in PREMIUM_EMOJI_IDS.items():
+    _base_emoji = _emoji.replace("\ufe0f", "")
+    _EMOJI_IDS_BY_TEXT[_emoji] = _emoji_id
+    _EMOJI_IDS_BY_TEXT[_base_emoji] = _emoji_id
+    if len(_base_emoji) == 1:
+        _EMOJI_IDS_BY_TEXT[f"{_base_emoji}\ufe0f"] = _emoji_id
+
 _EMOJI_PATTERN = (
     re.compile(
         "|".join(
             re.escape(emoji)
-            for emoji in sorted(PREMIUM_EMOJI_IDS, key=len, reverse=True)
+            for emoji in sorted(_EMOJI_IDS_BY_TEXT, key=len, reverse=True)
         )
     )
-    if PREMIUM_EMOJI_IDS
+    if _EMOJI_IDS_BY_TEXT
     else None
 )
 _HTML_PARTS = re.compile(r"(<[^>]*>)")
@@ -52,7 +60,7 @@ def _replace_emoji_text(text: str) -> str:
 
     def replace(match: re.Match[str]) -> str:
         emoji = match.group(0)
-        return f'<tg-emoji emoji-id="{PREMIUM_EMOJI_IDS[emoji]}">{emoji}</tg-emoji>'
+        return f'<tg-emoji emoji-id="{_EMOJI_IDS_BY_TEXT[emoji]}">{emoji}</tg-emoji>'
 
     return _EMOJI_PATTERN.sub(replace, text)
 
@@ -96,7 +104,7 @@ def _emoji_entities(text: str) -> list[MessageEntity]:
             type="custom_emoji",
             offset=_utf16_length(text[: match.start()]),
             length=_utf16_length(match.group(0)),
-            custom_emoji_id=PREMIUM_EMOJI_IDS[match.group(0)],
+            custom_emoji_id=_EMOJI_IDS_BY_TEXT[match.group(0)],
         )
         for match in _EMOJI_PATTERN.finditer(text)
     ]
@@ -111,12 +119,10 @@ def _premium_button(button: Any) -> Any:
     if not match:
         return button
     label = button.text[match.end() :].lstrip()
-    if not label:
-        return button
     return button.model_copy(
         update={
-            "text": label,
-            "icon_custom_emoji_id": PREMIUM_EMOJI_IDS[match.group(0)],
+            "text": label or " ",
+            "icon_custom_emoji_id": _EMOJI_IDS_BY_TEXT[match.group(0)],
         }
     )
 

@@ -48,6 +48,18 @@ def test_schema_stores_admin_custom_emoji_entities_for_catalog_text():
         )
 
 
+def test_order_reservation_is_limited_by_stock_not_a_fixed_quantity_cap():
+    schema = (Path(__file__).parents[1] / "schema.sql").read_text(
+        encoding="utf-8"
+    )
+
+    assert "p_quantity > 3" not in schema
+    assert schema.count(
+        "if p_quantity is null or p_quantity < 1 then"
+    ) == 2
+    assert schema.count("limit p_quantity") == 2
+
+
 def test_set_order_payment_permissions_match_function_signature():
     schema = (Path(__file__).parents[1] / "schema.sql").read_text(
         encoding="utf-8"

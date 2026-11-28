@@ -71,6 +71,55 @@ def test_premium_emoji_ids_render_in_plain_text_entities_and_inline_keyboard():
     assert button.icon_custom_emoji_id == PREMIUM_EMOJI_IDS["💳"]
 
 
+def test_every_configured_premium_emoji_renders_as_a_custom_emoji_entity():
+    bot = Bot("123456:ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghi")
+    text = " ".join(PREMIUM_EMOJI_IDS)
+    method = SendMessage(chat_id=1, text=text)
+
+    prepared = prepare_telegram_method(bot, method)
+
+    assert [
+        entity.custom_emoji_id for entity in prepared.entities
+    ] == list(PREMIUM_EMOJI_IDS.values())
+
+
+def test_premium_emoji_matching_accepts_optional_emoji_presentation_selector():
+    bot = Bot("123456:ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghi")
+    method = SendMessage(
+        chat_id=1,
+        text="🖼️",
+        parse_mode="HTML",
+    )
+
+    prepared = prepare_telegram_method(bot, method)
+
+    assert prepared.text == (
+        f'<tg-emoji emoji-id="{PREMIUM_EMOJI_IDS["🖼"]}">🖼️</tg-emoji>'
+    )
+
+
+def test_emoji_only_inline_buttons_use_premium_custom_emoji_icons():
+    bot = Bot("123456:ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghi")
+    markup = InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(text="➖", callback_data="decrease"),
+                InlineKeyboardButton(text="➕", callback_data="increase"),
+            ]
+        ]
+    )
+    method = SendMessage(chat_id=1, text="Quantity", reply_markup=markup)
+
+    prepared = prepare_telegram_method(bot, method)
+    buttons = prepared.reply_markup.inline_keyboard[0]
+
+    assert [button.text for button in buttons] == [" ", " "]
+    assert [button.icon_custom_emoji_id for button in buttons] == [
+        PREMIUM_EMOJI_IDS["➖"],
+        PREMIUM_EMOJI_IDS["➕"],
+    ]
+
+
 def test_premium_emoji_ids_render_in_media_captions_and_albums():
     bot = Bot("123456:ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghi")
     photo = SendPhoto(
