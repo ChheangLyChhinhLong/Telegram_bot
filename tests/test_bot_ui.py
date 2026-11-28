@@ -29,6 +29,7 @@ from app.bot import (
     deliver_order,
     description_preview,
     decode_telegram_content_reference,
+    edit_media_screen,
     execute_broadcast,
     edit_text_message,
     expire_payment,
@@ -671,24 +672,24 @@ def test_welcome_sends_the_new_shop_keyboard_and_saves_profile():
     asyncio.run(run_test())
 
 
-def test_welcome_sends_new_screen_before_deleting_previous_screen():
+def test_welcome_edits_existing_text_screen_and_removes_start_command():
     async def run_test():
         user_id = 12346
         events = []
+        sent = SimpleNamespace(message_id=788)
         previous = SimpleNamespace(
             message_id=788,
+            text="Previous screen",
+            edit_text=AsyncMock(
+                side_effect=lambda *_args, **_kwargs: events.append("edit_old") or sent
+            ),
             delete=AsyncMock(side_effect=lambda: events.append("delete_old")),
         )
-        sent = SimpleNamespace(message_id=789)
         user = SimpleNamespace(id=user_id, first_name="Jing", username="jing")
-
-        async def send_new(*_args, **_kwargs):
-            events.append("send_new")
-            return sent
 
         message = SimpleNamespace(
             from_user=user,
-            answer=AsyncMock(side_effect=send_new),
+            answer=AsyncMock(),
             delete=AsyncMock(side_effect=lambda: events.append("delete_command")),
             bot=SimpleNamespace(),
         )
@@ -702,7 +703,8 @@ def test_welcome_sends_new_screen_before_deleting_previous_screen():
 
         await send_welcome(message, store, SimpleNamespace(admin_ids=set()), "en")
 
-        assert events == ["send_new", "delete_old", "delete_command"]
+        assert events == ["edit_old", "delete_command"]
+        message.answer.assert_not_awaited()
         assert bot_module.active_screen_messages[user_id] is sent
         bot_module.active_screen_messages.pop(user_id, None)
         bot_module.menu_keyboard_messages.pop(user_id, None)
@@ -711,15 +713,19 @@ def test_welcome_sends_new_screen_before_deleting_previous_screen():
     asyncio.run(run_test())
 
 
-def test_home_screen_sends_new_screen_before_deleting_previous_screen():
+def test_home_screen_edits_existing_text_screen():
     async def run_test():
         user_id = 12347
         events = []
+        sent = SimpleNamespace(message_id=788)
         previous = SimpleNamespace(
             message_id=788,
+            text="Previous screen",
+            edit_text=AsyncMock(
+                side_effect=lambda *_args, **_kwargs: events.append("edit_old") or sent
+            ),
             delete=AsyncMock(side_effect=lambda: events.append("delete_old")),
         )
-        sent = SimpleNamespace(message_id=789)
 
         async def send_new(*_args, **_kwargs):
             events.append("send_new")
@@ -740,7 +746,8 @@ def test_home_screen_sends_new_screen_before_deleting_previous_screen():
         )
 
         assert result is sent
-        assert events == ["send_new", "delete_old"]
+        assert events == ["edit_old"]
+        bot.send_message.assert_not_awaited()
         assert bot_module.active_screen_messages[user_id] is sent
         bot_module.active_screen_messages.pop(user_id, None)
         bot_module.menu_keyboard_messages.pop(user_id, None)
@@ -816,6 +823,58 @@ def test_immediate_welcome_uses_saved_language_before_sending():
         )
         sent_message.edit_text.assert_not_awaited()
         assert bot_module.user_language_cache[12345] == "km"
+
+    asyncio.run(run_test())
+
+
+def test_immediate_welcome_edits_existing_text_screen():
+    async def run_test():
+        user_id = 12345
+        previous_name = bot_module.welcome_media_cache
+        bot_module.welcome_media_cache = {}
+        bot_module.user_language_cache.pop(user_id, None)
+        bot_module.active_screen_messages.pop(user_id, None)
+        previous = SimpleNamespace(
+            message_id=791,
+            text="Old screen",
+            edit_text=AsyncMock(return_value=SimpleNamespace(message_id=791)),
+            delete=AsyncMock(),
+        )
+        user = SimpleNamespace(
+            id=user_id, first_name="Jing", username="jing", language_code="en"
+        )
+        message = SimpleNamespace(
+            from_user=user,
+            answer=AsyncMock(),
+            delete=AsyncMock(),
+            bot=SimpleNamespace(delete_message=AsyncMock()),
+        )
+        store = SimpleNamespace(
+            user_language=AsyncMock(return_value="km"),
+            upsert_user=AsyncMock(),
+        )
+        bot_module.active_screen_messages[user_id] = previous
+        bot_module.menu_keyboard_messages[user_id] = previous
+        bot_module.welcome_message_ids[user_id] = previous.message_id
+
+        try:
+            await send_welcome(
+                message, store, SimpleNamespace(admin_ids=set()), "en", immediate=True
+            )
+            await asyncio.gather(*tuple(bot_module.welcome_setup_tasks))
+
+            previous.edit_text.assert_awaited_once()
+            previous.delete.assert_not_awaited()
+            message.answer.assert_not_awaited()
+            message.delete.assert_awaited_once()
+            assert bot_module.active_screen_messages[user_id].message_id == 791
+            assert bot_module.welcome_message_ids[user_id] == 791
+        finally:
+            bot_module.welcome_media_cache = previous_name
+            bot_module.active_screen_messages.pop(user_id, None)
+            bot_module.menu_keyboard_messages.pop(user_id, None)
+            bot_module.welcome_message_ids.pop(user_id, None)
+            bot_module.user_language_cache.pop(user_id, None)
 
     asyncio.run(run_test())
 
@@ -1069,6 +1128,124 @@ def test_catalog_media_is_shown_before_the_package_list(monkeypatch):
             assert markup.inline_keyboard[0][0].callback_data == "p:package-1:0:3"
             assert markup.inline_keyboard[-1][0].callback_data == "shop:catalogs:3"
             assert bot_module.active_screen_auxiliary_message_ids[user_id] == [1201]
+        finally:
+            bot_module.router.callback_query.handlers[:] = callback_handlers
+            bot_module.router.message.handlers[:] = message_handlers
+            bot_module.active_screen_messages.pop(user_id, None)
+            bot_module.active_screen_auxiliary_message_ids.pop(user_id, None)
+            bot_module.user_language_cache.pop(user_id, None)
+
+    asyncio.run(run_test())
+
+
+def test_catalog_and_package_pagination_edit_existing_message_and_keep_media(monkeypatch):
+    async def run_test():
+        user_id = 7654382
+        edited_catalog = SimpleNamespace(message_id=1300)
+        catalog_screen = SimpleNamespace(
+            message_id=1300,
+            text="Catalog page",
+            chat=SimpleNamespace(id=user_id),
+            from_user=SimpleNamespace(id=user_id, is_bot=True),
+            edit_text=AsyncMock(return_value=edited_catalog),
+            answer=AsyncMock(),
+            delete=AsyncMock(),
+        )
+        edited_package = SimpleNamespace(message_id=1301)
+        package_screen = SimpleNamespace(
+            message_id=1301,
+            text="Package page",
+            chat=SimpleNamespace(id=user_id),
+            from_user=SimpleNamespace(id=user_id, is_bot=True),
+            edit_text=AsyncMock(return_value=edited_package),
+            answer=AsyncMock(),
+            delete=AsyncMock(),
+        )
+        bot_module.active_screen_messages[user_id] = catalog_screen
+        send_media = AsyncMock()
+        monkeypatch.setattr(bot_module, "send_cloudinary_media", send_media)
+        products = [
+            {
+                "id": f"package-{index}",
+                "name": f"Package {index}",
+                "price": "1.00",
+                "reseller_price": "0.80",
+            }
+            for index in range(9)
+        ]
+
+        async def list_products(category_id):
+            return products if category_id == "catalog-1" else []
+
+        store = SimpleNamespace(
+            user_language=AsyncMock(return_value="en"),
+            categories=AsyncMock(
+                return_value=[
+                    {"id": f"catalog-{index}", "name": f"Catalog {index}"}
+                    for index in range(9)
+                ]
+            ),
+            products=AsyncMock(side_effect=list_products),
+            available_stock=AsyncMock(return_value=4),
+            category=AsyncMock(
+                return_value={
+                    "name": "Catalog",
+                    "description": "Catalog details",
+                    "media_url": "https://res.cloudinary.com/example/image/upload/catalog.png",
+                }
+            ),
+            is_reseller=AsyncMock(return_value=False),
+        )
+        callback_handlers = list(bot_module.router.callback_query.handlers)
+        message_handlers = list(bot_module.router.message.handlers)
+        try:
+            register_handlers(
+                SimpleNamespace(include_router=Mock()),
+                SimpleNamespace(),
+                store,
+                SimpleNamespace(),
+                SimpleNamespace(admin_ids=set()),
+            )
+            catalog_handler = [
+                item.callback
+                for item in bot_module.router.callback_query.handlers
+                if item.callback.__name__ == "shop_catalog_page"
+            ][-1]
+            package_handler = [
+                item.callback
+                for item in bot_module.router.callback_query.handlers
+                if item.callback.__name__ == "shop_package_page"
+            ][-1]
+
+            catalog_callback = SimpleNamespace(
+                data="shop:catalogs:1",
+                from_user=SimpleNamespace(id=user_id),
+                message=catalog_screen,
+                answer=AsyncMock(),
+            )
+            await catalog_handler(catalog_callback)
+
+            bot_module.active_screen_messages[user_id] = package_screen
+            bot_module.active_screen_auxiliary_message_ids[user_id] = [1299]
+            package_callback = SimpleNamespace(
+                data="shop:packages:catalog-1:0:1",
+                from_user=SimpleNamespace(id=user_id),
+                message=package_screen,
+                answer=AsyncMock(),
+            )
+            await package_handler(package_callback)
+
+            catalog_screen.edit_text.assert_awaited_once()
+            package_screen.edit_text.assert_awaited_once()
+            catalog_screen.answer.assert_not_awaited()
+            package_screen.answer.assert_not_awaited()
+            catalog_screen.delete.assert_not_awaited()
+            package_screen.delete.assert_not_awaited()
+            send_media.assert_not_awaited()
+            assert bot_module.active_screen_messages[user_id] is edited_package
+            assert bot_module.active_screen_auxiliary_message_ids[user_id] == [1299]
+            catalog_callback.answer.assert_awaited_once()
+            package_callback.answer.assert_awaited_once()
         finally:
             bot_module.router.callback_query.handlers[:] = callback_handlers
             bot_module.router.message.handlers[:] = message_handlers
@@ -1789,6 +1966,34 @@ def test_edit_text_message_switches_wallet_prompt_without_adding_duplicate_bubbl
     asyncio.run(run_test())
 
 
+def test_edit_media_screen_updates_existing_photo_without_replacing_message():
+    async def run_test():
+        edited = SimpleNamespace(message_id=321)
+        message = SimpleNamespace(
+            photo=[object()],
+            video=None,
+            edit_media=AsyncMock(return_value=edited),
+        )
+
+        result = await edit_media_screen(
+            message,
+            "https://res.cloudinary.com/cloud/image/upload/welcome.png",
+            "Updated welcome",
+            "photo",
+            reply_markup=bot_module.InlineKeyboardMarkup(inline_keyboard=[]),
+        )
+
+        media = message.edit_media.await_args.kwargs["media"]
+        assert result is edited
+        assert media.caption == "Updated welcome"
+        assert media.media == (
+            "https://res.cloudinary.com/cloud/image/upload/welcome.png"
+        )
+        assert message.edit_media.await_args.kwargs["reply_markup"].inline_keyboard == []
+
+    asyncio.run(run_test())
+
+
 def test_edit_text_message_can_send_reply_for_user_text_input():
     async def run_test():
         message = SimpleNamespace(answer=AsyncMock(), edit_text=AsyncMock())
@@ -1869,11 +2074,16 @@ def test_delete_replaced_message_removes_previous_screen():
     asyncio.run(run_test())
 
 
-def test_send_replacing_screen_deletes_previous_bot_screen_and_user_input():
+def test_send_replacing_screen_edits_previous_bot_screen_and_deletes_user_input():
     async def run_test():
         user_id = 23456
-        previous = SimpleNamespace(message_id=1, delete=AsyncMock())
-        sent = SimpleNamespace(message_id=3)
+        sent = SimpleNamespace(message_id=1)
+        previous = SimpleNamespace(
+            message_id=1,
+            text="Previous screen",
+            edit_text=AsyncMock(return_value=sent),
+            delete=AsyncMock(),
+        )
         incoming = SimpleNamespace(
             from_user=SimpleNamespace(id=user_id),
             message_id=2,
@@ -1886,11 +2096,52 @@ def test_send_replacing_screen_deletes_previous_bot_screen_and_user_input():
         result = await send_replacing_screen(incoming, user_id, "Next screen")
 
         assert result is sent
-        previous.delete.assert_awaited_once_with()
+        previous.edit_text.assert_awaited_once_with(
+            "Next screen", parse_mode=None, reply_markup=None
+        )
+        previous.delete.assert_not_awaited()
+        incoming.answer.assert_not_awaited()
         incoming.delete.assert_awaited_once_with()
         assert bot_module.active_screen_messages[user_id] is sent
         assert user_id not in bot_module.welcome_message_ids
         bot_module.active_screen_messages.pop(user_id, None)
+
+    asyncio.run(run_test())
+
+
+def test_send_replacing_screen_keeps_auxiliary_media_when_edit_falls_back():
+    async def run_test():
+        user_id = 23457
+        edited = SimpleNamespace(message_id=3)
+        bot = SimpleNamespace(delete_message=AsyncMock())
+        previous = SimpleNamespace(
+            message_id=1,
+            text="Package page",
+            bot=bot,
+            answer=AsyncMock(return_value=edited),
+            edit_text=AsyncMock(
+                side_effect=TelegramBadRequest(Mock(), "message can't be edited")
+            ),
+            delete=AsyncMock(),
+        )
+        bot_module.active_screen_messages[user_id] = previous
+        bot_module.active_screen_auxiliary_message_ids[user_id] = [2]
+
+        result = await send_replacing_screen(
+            previous,
+            user_id,
+            "Next package page",
+            preserve_auxiliary_messages=True,
+        )
+
+        assert result is edited
+        previous.answer.assert_awaited_once()
+        previous.delete.assert_awaited_once()
+        bot.delete_message.assert_not_awaited()
+        assert bot_module.active_screen_auxiliary_message_ids[user_id] == [2]
+        assert bot_module.active_screen_messages[user_id] is edited
+        bot_module.active_screen_messages.pop(user_id, None)
+        bot_module.active_screen_auxiliary_message_ids.pop(user_id, None)
 
     asyncio.run(run_test())
 
@@ -2861,6 +3112,7 @@ def test_catalog_after_order_text_and_gif_share_one_wizard_step(monkeypatch):
         }
         screen = SimpleNamespace(
             message_id=500,
+            text="Wizard prompt",
             reply_markup=None,
             edit_text=AsyncMock(return_value=SimpleNamespace(message_id=501)),
         )

@@ -504,7 +504,7 @@ async def edit_text_message(
         return await message.answer(
             text, parse_mode=parse_mode, reply_markup=reply_markup
         )
-    if message.text is None:
+    if getattr(message, "text", None) is None:
         sent = await message.answer(
             text, parse_mode=parse_mode, reply_markup=reply_markup
         )
@@ -580,14 +580,20 @@ async def switch_active_screen(
     user_id: int,
     sent: Message,
     input_message: Message | None = None,
+    preserve_auxiliary_messages: bool = False,
+    previous_already_deleted: bool = False,
 ) -> Message:
     previous = active_screen_messages.pop(user_id, None)
     menu_message = menu_keyboard_messages.get(user_id)
     previous_deleted = False
     if previous and previous.message_id != sent.message_id:
-        if active_screen_auxiliary_message_ids.get(user_id):
+        if (
+            active_screen_auxiliary_message_ids.get(user_id)
+            and not preserve_auxiliary_messages
+        ):
             await delete_active_screen_auxiliary_messages(previous.bot, user_id)
-        await delete_replaced_message(previous)
+        if not previous_already_deleted:
+            await delete_replaced_message(previous)
         previous_deleted = True
         if menu_message and menu_message.message_id == previous.message_id:
             menu_keyboard_messages.pop(user_id, None)
@@ -627,9 +633,50 @@ async def send_replacing_screen(
     *,
     parse_mode: str | None = None,
     reply_markup: InlineKeyboardMarkup | ReplyKeyboardMarkup | None = None,
+    preserve_auxiliary_messages: bool = False,
 ) -> Message:
-    sent = await message.answer(text, parse_mode=parse_mode, reply_markup=reply_markup)
-    return await switch_active_screen(user_id, sent, message)
+    previous = active_screen_messages.get(user_id)
+    sender = getattr(message, "from_user", None)
+    target = previous or (
+        message if sender and getattr(sender, "is_bot", False) else None
+    )
+    if target is None:
+        sent = await message.answer(
+            text, parse_mode=parse_mode, reply_markup=reply_markup
+        )
+        return await switch_active_screen(user_id, sent, message)
+
+    sent = await edit_text_message(
+        target,
+        text,
+        parse_mode=parse_mode,
+        reply_markup=reply_markup,
+    )
+    input_message = message if message.message_id != target.message_id else None
+    if sent.message_id == target.message_id:
+        if welcome_message_ids.get(user_id) == target.message_id:
+            welcome_message_ids.pop(user_id, None)
+        if (
+            menu_keyboard_messages.get(user_id)
+            and menu_keyboard_messages[user_id].message_id == target.message_id
+        ):
+            menu_keyboard_messages.pop(user_id, None)
+        if (
+            not preserve_auxiliary_messages
+            and active_screen_auxiliary_message_ids.get(user_id)
+        ):
+            await delete_active_screen_auxiliary_messages(target.bot, user_id)
+    return await switch_active_screen(
+        user_id,
+        sent,
+        input_message,
+        preserve_auxiliary_messages=preserve_auxiliary_messages,
+        previous_already_deleted=bool(
+            previous
+            and previous.message_id == target.message_id
+            and sent.message_id != target.message_id
+        ),
+    )
 
 
 async def update_active_screen(
@@ -1651,6 +1698,46 @@ async def send_welcome_content(
     return sent, []
 
 
+async def edit_media_screen(
+    message: Message,
+    media_value: str,
+    text: str,
+    fallback: str,
+    parse_mode: str | None = "HTML",
+    reply_markup: InlineKeyboardMarkup | None = None,
+) -> Message | None:
+    if not (message.photo or message.video) or stored_telegram_content_reference(
+        media_value
+    ):
+        return None
+    media_urls = cloudinary_media_urls(media_value)
+    if len(media_urls) != 1:
+        return None
+    media_method = cloudinary_media_method(media_urls[0], fallback)
+    if media_method not in {"photo", "video"}:
+        return None
+    media = (
+        InputMediaVideo(media=media_urls[0], caption=text, parse_mode=parse_mode)
+        if media_method == "video"
+        else InputMediaPhoto(media=media_urls[0], caption=text, parse_mode=parse_mode)
+    )
+    try:
+        return await message.edit_media(media=media, reply_markup=reply_markup)
+    except TelegramBadRequest as exc:
+        error = str(exc).casefold()
+        if "message is not modified" in error:
+            return message
+        if any(
+            reason in error
+            for reason in (
+                "message can't be edited",
+                "message to edit not found",
+            )
+        ):
+            return None
+        raise
+
+
 def menu(
     settings: Settings, user_id: int, language: str = "km"
 ) -> InlineKeyboardMarkup:
@@ -2449,13 +2536,38 @@ async def send_welcome(
             media_settings.get("welcome_video_url")
             or media_settings.get("welcome_photo_url")
         )
-        welcome_message, welcome_content_message_ids = await send_welcome_content(
-            message,
-            user.id,
-            text,
-            welcome_media,
-            "video" if media_settings.get("welcome_video_url") else "photo",
-            reply_markup,
+        welcome_message = None
+        if previous_message and welcome_media:
+            welcome_message = await edit_media_screen(
+                previous_message,
+                welcome_media,
+                text,
+                "video" if media_settings.get("welcome_video_url") else "photo",
+                reply_markup=InlineKeyboardMarkup(inline_keyboard=[]),
+            )
+        if (
+            welcome_message is None
+            and previous_message
+            and not welcome_media
+            and getattr(previous_message, "text", None) is not None
+        ):
+            welcome_message = await edit_text_message(
+                previous_message, text, parse_mode="HTML"
+            )
+        if welcome_message:
+            welcome_content_message_ids = []
+        else:
+            welcome_message, welcome_content_message_ids = await send_welcome_content(
+                message,
+                user.id,
+                text,
+                welcome_media,
+                "video" if media_settings.get("welcome_video_url") else "photo",
+                reply_markup,
+            )
+        previous_screen_was_edited = bool(
+            previous_message
+            and welcome_message.message_id == previous_message.message_id
         )
         await delete_active_screen_auxiliary_messages(message.bot, user.id)
         if active_screen_messages.get(user.id) is previous_message:
@@ -2474,9 +2586,22 @@ async def send_welcome(
                 message,
                 store,
                 language,
-                previous_message,
-                previous_menu_message,
-                previous_message_id,
+                None if previous_screen_was_edited else previous_message,
+                (
+                    previous_menu_message
+                    if previous_menu_message
+                    and previous_menu_message.message_id != welcome_message.message_id
+                    else None
+                )
+                if previous_screen_was_edited
+                else previous_menu_message,
+                (
+                    previous_message_id
+                    if previous_message_id != welcome_message.message_id
+                    else None
+                )
+                if previous_screen_was_edited
+                else previous_message_id,
             )
         )
         welcome_setup_tasks.add(task)
@@ -2503,16 +2628,37 @@ async def send_welcome(
         settings_data.get("welcome_video_url")
         or settings_data.get("welcome_photo_url")
     )
-    welcome_message, welcome_media_message_ids = await send_welcome_content(
-        message,
-        user.id,
-        text,
-        welcome_reference,
-        "video" if settings_data.get("welcome_video_url") else "photo",
-        reply_markup,
-    )
+    welcome_message = None
+    if previous_message and welcome_reference:
+        welcome_message = await edit_media_screen(
+            previous_message,
+            welcome_reference,
+            text,
+            "video" if settings_data.get("welcome_video_url") else "photo",
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[]),
+        )
+    if (
+        welcome_message is None
+        and previous_message
+        and not welcome_reference
+        and getattr(previous_message, "text", None) is not None
+    ):
+        welcome_message = await edit_text_message(
+            previous_message, text, parse_mode="HTML"
+        )
+    if welcome_message:
+        welcome_media_message_ids = []
+    else:
+        welcome_message, welcome_media_message_ids = await send_welcome_content(
+            message,
+            user.id,
+            text,
+            welcome_reference,
+            "video" if settings_data.get("welcome_video_url") else "photo",
+            reply_markup,
+        )
     await delete_active_screen_auxiliary_messages(message.bot, user.id)
-    if previous_message:
+    if previous_message and previous_message.message_id != welcome_message.message_id:
         await delete_replaced_message(previous_message)
     if previous_menu_message and (
         previous_message is None
@@ -2568,17 +2714,36 @@ async def send_home_screen(
     video_url = settings_data.get("welcome_video_url")
     photo_url = settings_data.get("welcome_photo_url")
     welcome_reference = video_url or photo_url
-    sent, media_message_ids = await send_welcome_content(
-        bot,
-        user.id,
-        text,
-        welcome_reference,
-        "video" if video_url else "photo",
-        reply_markup,
-        via_bot=True,
-    )
+    sent = None
+    if previous_message and welcome_reference:
+        sent = await edit_media_screen(
+            previous_message,
+            welcome_reference,
+            text,
+            "video" if video_url else "photo",
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[]),
+        )
+    if (
+        sent is None
+        and previous_message
+        and not welcome_reference
+        and getattr(previous_message, "text", None) is not None
+    ):
+        sent = await edit_text_message(previous_message, text, parse_mode="HTML")
+    if sent:
+        media_message_ids = []
+    else:
+        sent, media_message_ids = await send_welcome_content(
+            bot,
+            user.id,
+            text,
+            welcome_reference,
+            "video" if video_url else "photo",
+            reply_markup,
+            via_bot=True,
+        )
     await delete_active_screen_auxiliary_messages(bot, user.id)
-    if previous_message:
+    if previous_message and previous_message.message_id != sent.message_id:
         await delete_replaced_message(previous_message)
     if previous_menu_message and (
         previous_message is None
@@ -3129,6 +3294,7 @@ def register_handlers(
         *,
         catalog_page: int = 0,
         user_id: int | None = None,
+        preserve_catalog_media: bool = False,
     ) -> None:
         screen_user_id = user_id or message_user_id(message)
         catalog_back_target = f"shop:catalogs:{catalog_page}"
@@ -3143,6 +3309,7 @@ def register_handlers(
                 text,
                 parse_mode=kwargs.get("parse_mode"),
                 reply_markup=kwargs.get("reply_markup"),
+                preserve_auxiliary_messages=preserve_catalog_media,
             )
 
         category_data = await store.category(category_id)
@@ -3225,7 +3392,7 @@ def register_handlers(
             )
         )
         catalog_media = category_data.get("media_url")
-        if catalog_media:
+        if catalog_media and not preserve_catalog_media:
             media_reference = stored_telegram_content_reference(catalog_media)
             if media_reference:
                 try:
@@ -3245,16 +3412,20 @@ def register_handlers(
                 sent_media = await send_cloudinary_media(
                     message, catalog_media, fallback="photo"
                 )
-            sent_text = await message.answer(
-                text, parse_mode="HTML", reply_markup=keyboard(rows)
-            )
+            markup = keyboard(rows)
             if screen_user_id is not None:
-                await switch_active_screen(
-                    screen_user_id, sent_text, message
+                await send_replacing_screen(
+                    message,
+                    screen_user_id,
+                    text,
+                    parse_mode="HTML",
+                    reply_markup=markup,
                 )
                 active_screen_auxiliary_message_ids[screen_user_id] = [
                     item.message_id for item in sent_media
                 ]
+            else:
+                await message.answer(text, parse_mode="HTML", reply_markup=markup)
             return
         await render(
             text, parse_mode="HTML", reply_markup=keyboard(rows)
@@ -3357,6 +3528,28 @@ def register_handlers(
                     if item.message_id != sent.message_id
                 ]
             return
+        if replace_user_screen and user_id is not None:
+            active_screen = active_screen_messages.get(user_id)
+            sender = message.from_user
+            target = active_screen or (
+                message if sender and getattr(sender, "is_bot", False) else None
+            )
+            if target:
+                edited = await edit_media_screen(
+                    target,
+                    video,
+                    caption
+                    or copy(language, "🎥 វីដេអូណែនាំ", "🎥 Tutorial media"),
+                    "video",
+                    parse_mode=None,
+                    reply_markup=InlineKeyboardMarkup(inline_keyboard=[]),
+                )
+                if edited:
+                    input_message = (
+                        message if message.message_id != target.message_id else None
+                    )
+                    await switch_active_screen(user_id, edited, input_message)
+                    return
         sent_messages = await send_cloudinary_media(
             message,
             video,
@@ -3773,11 +3966,20 @@ def register_handlers(
                 active_screen_messages[user_id] = sent or message
             else:
                 if preserve_input:
-                    sent = await message.answer(
-                        text,
-                        parse_mode=kwargs.get("parse_mode"),
-                        reply_markup=kwargs.get("reply_markup"),
-                    )
+                    previous = active_screen_messages.get(user_id)
+                    if previous:
+                        sent = await edit_text_message(
+                            previous,
+                            text,
+                            parse_mode=kwargs.get("parse_mode"),
+                            reply_markup=kwargs.get("reply_markup"),
+                        )
+                    else:
+                        sent = await message.answer(
+                            text,
+                            parse_mode=kwargs.get("parse_mode"),
+                            reply_markup=kwargs.get("reply_markup"),
+                        )
                     await switch_active_screen(user_id, sent)
                 else:
                     await send_replacing_screen(
@@ -4319,8 +4521,9 @@ def register_handlers(
     async def buying_guide(callback: CallbackQuery) -> None:
         await callback.answer()
         language = await safe_user_language(store, callback.from_user.id)
-        await show_how_to_buy(callback.message, language)
-        await delete_replaced_message(callback.message)
+        await show_how_to_buy(
+            callback.message, language, replace_user_screen=True
+        )
 
     @router.callback_query(F.data == "join_group")
     async def join_group(callback: CallbackQuery) -> None:
@@ -4329,7 +4532,6 @@ def register_handlers(
         await show_customer_action(
             callback.message, callback.from_user, "join group", language
         )
-        await delete_replaced_message(callback.message)
 
     @router.callback_query(F.data == "wallet:add")
     async def wallet_add_prompt(callback: CallbackQuery) -> None:
@@ -4658,6 +4860,7 @@ def register_handlers(
             is_reseller,
             catalog_page=int(catalog_page),
             user_id=callback.from_user.id,
+            preserve_catalog_media=True,
         )
 
     @router.callback_query(F.data.startswith("c:"))
