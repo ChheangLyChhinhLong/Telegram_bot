@@ -13,6 +13,7 @@ from fastapi.responses import RedirectResponse
 from supabase import AsyncClientOptions, acreate_client
 
 from app.bot import (
+    cloudinary_is_configured,
     complete_wallet_deposit,
     deliver_order,
     expire_payment,
@@ -55,6 +56,11 @@ async def lifespan(_: FastAPI):
         app.state.store = store
         await load_bot_full_name(bot)
         register_handlers(dispatcher, bot, store, payments, settings)
+        if not cloudinary_is_configured(settings):
+            logging.getLogger(__name__).warning(
+                "Cloudinary media uploads are disabled: configure CLOUDINARY_CLOUD_NAME, "
+                "CLOUDINARY_API_KEY, and CLOUDINARY_API_SECRET"
+            )
         polling_task = asyncio.create_task(dispatcher.start_polling(bot))
         reconcile_task = asyncio.create_task(reconcile_payments(bot, store, payments, settings))
         broadcasts_task = asyncio.create_task(reconcile_broadcasts(bot, store))
