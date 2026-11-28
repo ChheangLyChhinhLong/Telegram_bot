@@ -1966,6 +1966,49 @@ def test_edit_text_message_switches_wallet_prompt_without_adding_duplicate_bubbl
     asyncio.run(run_test())
 
 
+def test_edit_text_message_keeps_reply_keyboard_out_of_edit_and_on_fallback():
+    async def run_test():
+        reply_keyboard = bot_module.ReplyKeyboardMarkup(
+            keyboard=[[bot_module.KeyboardButton(text="Home")]]
+        )
+        edited = SimpleNamespace(message_id=321)
+        editable = SimpleNamespace(
+            text="Old screen",
+            edit_text=AsyncMock(return_value=edited),
+            answer=AsyncMock(),
+        )
+
+        await edit_text_message(
+            editable, "Updated screen", reply_markup=reply_keyboard
+        )
+
+        editable.edit_text.assert_awaited_once_with(
+            "Updated screen", parse_mode=None, reply_markup=None
+        )
+        editable.answer.assert_not_awaited()
+
+        sent = SimpleNamespace(message_id=322)
+        fallback = SimpleNamespace(
+            text="Old screen",
+            edit_text=AsyncMock(
+                side_effect=TelegramBadRequest(Mock(), "message can't be edited")
+            ),
+            answer=AsyncMock(return_value=sent),
+            delete=AsyncMock(),
+        )
+
+        result = await edit_text_message(
+            fallback, "Updated screen", reply_markup=reply_keyboard
+        )
+
+        assert result is sent
+        fallback.answer.assert_awaited_once_with(
+            "Updated screen", parse_mode=None, reply_markup=reply_keyboard
+        )
+
+    asyncio.run(run_test())
+
+
 def test_edit_media_screen_updates_existing_photo_without_replacing_message():
     async def run_test():
         edited = SimpleNamespace(message_id=321)
