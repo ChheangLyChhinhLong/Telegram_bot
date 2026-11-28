@@ -115,10 +115,23 @@ def _premium_button(button: Any) -> Any:
         return button
     if button.icon_custom_emoji_id:
         return button
-    match = _EMOJI_PATTERN.match(button.text)
-    if not match:
-        return button
-    label = button.text[match.end() :].lstrip()
+    text = button.text.strip()
+    match = _EMOJI_PATTERN.match(text)
+    if match:
+        label = text[match.end() :].strip()
+    else:
+        trailing_match = next(
+            (
+                candidate
+                for candidate in _EMOJI_PATTERN.finditer(text)
+                if candidate.end() == len(text)
+            ),
+            None,
+        )
+        if not trailing_match:
+            return button
+        match = trailing_match
+        label = text[: match.start()].strip()
     return button.model_copy(
         update={
             "text": label or " ",
