@@ -105,6 +105,7 @@ def test_emoji_only_inline_buttons_use_premium_custom_emoji_icons():
             [
                 InlineKeyboardButton(text="➖", callback_data="decrease"),
                 InlineKeyboardButton(text="➕", callback_data="increase"),
+                InlineKeyboardButton(text="Next ➡️", callback_data="next"),
             ]
         ]
     )
@@ -113,10 +114,11 @@ def test_emoji_only_inline_buttons_use_premium_custom_emoji_icons():
     prepared = prepare_telegram_method(bot, method)
     buttons = prepared.reply_markup.inline_keyboard[0]
 
-    assert [button.text for button in buttons] == [" ", " "]
+    assert [button.text for button in buttons] == [" ", " ", "Next"]
     assert [button.icon_custom_emoji_id for button in buttons] == [
         PREMIUM_EMOJI_IDS["➖"],
         PREMIUM_EMOJI_IDS["➕"],
+        PREMIUM_EMOJI_IDS["➡️"],
     ]
 
 
