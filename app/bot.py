@@ -2352,9 +2352,8 @@ async def notify_order_success(
 
 async def finish_immediate_welcome(
     message: Message,
-    welcome_message: Message,
     store: Store,
-    initial_language: str,
+    language: str,
     previous_message: Message | None,
     previous_menu_message: Message | None,
     previous_message_id: int | None,
@@ -2402,35 +2401,7 @@ async def finish_immediate_welcome(
             "Could not delete /start command for Telegram user %s", user.id
         )
 
-    try:
-        saved_language = await store.user_language(user.id)
-    except Exception:
-        logger.exception(
-            "Could not load language preference for Telegram user %s", user.id
-        )
-    else:
-        language = normalize_language(saved_language or initial_language)
-        user_language_cache[user.id] = language
-        await safe_upsert_user(store, user.id, user.username, user.first_name, language)
-        if (
-            language != initial_language
-            and active_screen_messages.get(user.id) is welcome_message
-            and welcome_message.text is not None
-        ):
-            try:
-                updated_message = await edit_text_message(
-                    welcome_message,
-                    welcome_text(user, language),
-                    parse_mode="HTML",
-                )
-            except Exception:
-                logger.exception(
-                    "Could not update welcome language for Telegram user %s", user.id
-                )
-            else:
-                active_screen_messages[user.id] = updated_message
-                menu_keyboard_messages[user.id] = updated_message
-                welcome_message_ids[user.id] = updated_message.message_id
+    await safe_upsert_user(store, user.id, user.username, user.first_name, language)
     if welcome_media_cache is None:
         schedule_welcome_media_preload(store)
 
@@ -2453,6 +2424,16 @@ async def send_welcome(
             or user_language_cache.get(user.id)
             or getattr(user, "language_code", None)
         )
+        try:
+            saved_language = await store.user_language(user.id)
+        except Exception:
+            logger.exception(
+                "Could not load language preference for Telegram user %s", user.id
+            )
+        else:
+            if saved_language:
+                language = normalize_language(saved_language)
+        user_language_cache[user.id] = language
     else:
         language = normalize_language(
             language or await safe_user_language(store, user.id)
@@ -2491,7 +2472,6 @@ async def send_welcome(
         task = asyncio.create_task(
             finish_immediate_welcome(
                 message,
-                welcome_message,
                 store,
                 language,
                 previous_message,

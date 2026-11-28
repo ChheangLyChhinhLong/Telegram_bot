@@ -772,18 +772,17 @@ def test_welcome_uses_preloaded_language_without_a_second_database_lookup():
     asyncio.run(run_test())
 
 
-def test_immediate_welcome_replies_before_database_work():
+def test_immediate_welcome_uses_saved_language_before_sending():
     async def run_test():
         bot_module.welcome_media_cache = None
         bot_module.user_language_cache.pop(12345, None)
         user = SimpleNamespace(
             id=12345, first_name="Jing", username="jing", language_code="en"
         )
-        edited_message = SimpleNamespace(message_id=792, text="Welcome")
         sent_message = SimpleNamespace(
             message_id=791,
             text="Welcome",
-            edit_text=AsyncMock(return_value=edited_message),
+            edit_text=AsyncMock(),
         )
         message = SimpleNamespace(
             from_user=user,
@@ -802,8 +801,8 @@ def test_immediate_welcome_replies_before_database_work():
         )
 
         message.answer.assert_awaited_once()
-        assert "𝐇𝐞𝐥𝐥𝐨 Jing !" in message.answer.call_args.args[0]
-        store.user_language.assert_not_awaited()
+        assert "សួស្តី Jing !" in message.answer.call_args.args[0]
+        store.user_language.assert_awaited_once_with(12345)
         store.upsert_user.assert_not_awaited()
         store.bot_settings.assert_not_awaited()
 
@@ -811,12 +810,11 @@ def test_immediate_welcome_replies_before_database_work():
         if bot_module.welcome_settings_task:
             await bot_module.welcome_settings_task
 
-        store.user_language.assert_awaited_once_with(12345)
         store.upsert_user.assert_awaited_once_with(12345, "jing", "Jing", "km")
         store.bot_settings.assert_awaited_once_with(
             ("welcome_video_url", "welcome_photo_url")
         )
-        assert sent_message.edit_text.await_args.kwargs["reply_markup"] is None
+        sent_message.edit_text.assert_not_awaited()
         assert bot_module.user_language_cache[12345] == "km"
 
     asyncio.run(run_test())
