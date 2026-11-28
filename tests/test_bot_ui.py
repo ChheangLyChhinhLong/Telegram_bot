@@ -649,10 +649,10 @@ def test_welcome_sends_the_new_shop_keyboard_and_saves_profile():
         assert "សួស្តី Jing !" in sent_text
         assert "<code> 12345</code>" in sent_text
         assert [button.text for button in sent_markup.keyboard[0]] == [
-            "👤 Account",
-            "💰 Add funds",
+            "👤 ACCOUNT",
+            "💰 ADD FUNDS",
         ]
-        assert sent_markup.keyboard[1][0].text == "🛍 Digital Products"
+        assert sent_markup.keyboard[1][0].text == "🛍 BUY NOW"
         assert len(sent_markup.keyboard) == 2
         assert all(
             button.text not in {"🛒 My Orders", "🎥 How to Buy", "🔗 Join Group"}
@@ -860,7 +860,7 @@ def test_welcome_uses_configured_photo_preview():
         )
         assert (
             message.answer_photo.await_args.kwargs["reply_markup"].keyboard[0][0].text
-            == "👤 Account"
+            == "👤 ACCOUNT"
         )
         message.answer.assert_not_awaited()
 
@@ -1381,9 +1381,53 @@ def test_admin_welcome_keyboard_includes_admin_access_and_store_actions():
 
     rows = [[button.text for button in row] for row in markup.keyboard]
     assert rows[0] == ["⚙️ ADMIN"]
-    assert rows[1] == ["👤 Account", "💰 Add funds"]
-    assert rows[2] == ["🛍 Digital Products"]
+    assert rows[1] == ["👤 ACCOUNT", "💰 ADD FUNDS"]
+    assert rows[2] == ["🛍 BUY NOW"]
     assert all("Roblox" not in button for row in rows for button in row)
+
+
+def test_buy_now_opens_catalogs_even_while_wallet_amount_is_pending():
+    async def run_test():
+        user_id = 7654330
+        sent_message = SimpleNamespace(message_id=500)
+        store = SimpleNamespace(
+            user_language=AsyncMock(return_value="en"),
+            categories=AsyncMock(return_value=[]),
+        )
+        register_handlers(
+            SimpleNamespace(include_router=Mock()),
+            SimpleNamespace(),
+            store,
+            SimpleNamespace(),
+            SimpleNamespace(admin_ids=set()),
+        )
+        handler = [
+            item.callback
+            for item in bot_module.router.message.handlers
+            if item.callback.__name__ == "receive_admin_input"
+        ][-1]
+        message = SimpleNamespace(
+            from_user=SimpleNamespace(id=user_id),
+            chat=SimpleNamespace(id=user_id),
+            message_id=501,
+            text="🛍 BUY NOW",
+            answer=AsyncMock(return_value=sent_message),
+            delete=AsyncMock(),
+        )
+        bot_module.pending_wallet_amount.add(user_id)
+
+        try:
+            await handler(message)
+
+            store.categories.assert_awaited_once_with()
+            assert "There are no product lists yet." in message.answer.await_args.args[0]
+            assert user_id not in bot_module.pending_wallet_amount
+        finally:
+            bot_module.pending_wallet_amount.discard(user_id)
+            bot_module.active_screen_messages.pop(user_id, None)
+            bot_module.user_language_cache.pop(user_id, None)
+
+    asyncio.run(run_test())
 
 
 def test_account_keyboard_contains_moved_actions_and_existing_account_actions():
@@ -3138,9 +3182,9 @@ def test_reply_keyboard_styles_primary_shop_and_successful_wallet_action():
     markup = welcome_keyboard(12345, SimpleNamespace(admin_ids=set()))
     buttons = {button.text: button for row in markup.keyboard for button in row}
 
-    assert buttons["🛍 Digital Products"].style == "primary"
-    assert buttons["💰 Add funds"].style == "success"
-    assert buttons["👤 Account"].style == "primary"
+    assert buttons["🛍 BUY NOW"].style == "primary"
+    assert buttons["💰 ADD FUNDS"].style == "success"
+    assert buttons["👤 ACCOUNT"].style == "primary"
     assert all(button.style for row in markup.keyboard for button in row)
 
 

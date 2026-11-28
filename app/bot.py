@@ -1697,10 +1697,10 @@ def welcome_keyboard(user_id: int, settings: Settings) -> ReplyKeyboardMarkup:
     rows.extend(
         [
             [
-                KeyboardButton(text="👤 Account", style="primary"),
-                KeyboardButton(text="💰 Add funds", style="success"),
+                KeyboardButton(text="👤 ACCOUNT", style="primary"),
+                KeyboardButton(text="💰 ADD FUNDS", style="success"),
             ],
-            [KeyboardButton(text="🛍 Digital Products", style="primary")],
+            [KeyboardButton(text="🛍 BUY NOW", style="primary")],
         ]
     )
     return ReplyKeyboardMarkup(keyboard=rows, resize_keyboard=True, is_persistent=True)
@@ -3616,7 +3616,7 @@ def register_handlers(
         message: Message, user: Any, text: str, language: str
     ) -> bool:
         action = text.strip().casefold()
-        if action in {"/start", "start", "🛍 buy now", "buy now"}:
+        if action in {"/start", "start"}:
             await send_welcome(message, store, settings, language, immediate=True)
         elif action in {"👤 account", "account"}:
             try:
@@ -3655,6 +3655,8 @@ def register_handlers(
         elif action in {
             "🛍 digital products",
             "digital products",
+            "🛍 buy now",
+            "buy now",
             "🎮 games service",
             "games service",
         }:
@@ -7173,6 +7175,8 @@ def register_handlers(
             "account",
             "💰 add funds",
             "add funds",
+            "🛍 buy now",
+            "buy now",
             "🛍 digital products",
             "digital products",
             "🎮 games service",
