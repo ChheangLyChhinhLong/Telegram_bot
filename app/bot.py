@@ -497,7 +497,7 @@ async def edit_text_message(
     text: str,
     *,
     parse_mode: str | None = None,
-    reply_markup: InlineKeyboardMarkup | None = None,
+    reply_markup: InlineKeyboardMarkup | ReplyKeyboardMarkup | None = None,
     edit_message: bool = True,
 ) -> Message:
     if not edit_message:
@@ -512,7 +512,13 @@ async def edit_text_message(
         return sent
     try:
         return await message.edit_text(
-            text, parse_mode=parse_mode, reply_markup=reply_markup
+            text,
+            parse_mode=parse_mode,
+            reply_markup=(
+                None
+                if isinstance(reply_markup, ReplyKeyboardMarkup)
+                else reply_markup
+            ),
         )
     except TelegramBadRequest as exc:
         error = str(exc).casefold()
