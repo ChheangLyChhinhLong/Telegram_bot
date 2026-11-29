@@ -29,45 +29,58 @@ reseller = AutoLikeClient(settings.reseller_api_url, settings.reseller_seller_id
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    missing = [
-        name
-        for name, value in (
-            ("ADMIN_GROUP_ID", settings.admin_chat_id),
-            ("TELEGRAM_ADMIN_IDS", settings.admin_ids),
-            ("RESELLER_API_KEY", settings.reseller_api_key.strip()),
-            ("KHPAY_WEBHOOK_SECRET", settings.khpay_webhook_secret.strip()),
-            ("KHPAY_WEBHOOK_URL", settings.khpay_webhook_url.strip()),
-        )
-        if not value
-    ]
-    if missing:
-        raise RuntimeError(f"Required configuration is missing: {', '.join(missing)}")
-    webhook_url = urlsplit(settings.khpay_webhook_url)
-    if (
-        webhook_url.scheme != "https"
-        or not webhook_url.netloc
-        or webhook_url.path.rstrip("/") != "/webhook/khpay"
-    ):
-        raise RuntimeError("KHPAY_WEBHOOK_URL must be the public HTTPS /webhook/khpay endpoint")
-
-    supabase = await acreate_client(settings.supabase_url, settings.supabase_service_role_key)
-    store = Store(supabase)
-    app.state.store = store
-    await bot.delete_my_commands()
-    register_handlers(dispatcher, bot, store, payments, reseller, settings)
-    polling_task = asyncio.create_task(dispatcher.start_polling(bot))
-    reconcile_task = asyncio.create_task(
-        reconcile_payments(bot, store, payments, reseller, settings)
-    )
+    polling_task = None
+    reconcile_task = None
     try:
+        missing = [
+            name
+            for name, value in (
+                ("ADMIN_GROUP_ID", settings.admin_chat_id),
+                ("TELEGRAM_ADMIN_IDS", settings.admin_ids),
+                ("RESELLER_API_KEY", settings.reseller_api_key.strip()),
+                ("KHPAY_WEBHOOK_SECRET", settings.khpay_webhook_secret.strip()),
+                ("KHPAY_WEBHOOK_URL", settings.khpay_webhook_url.strip()),
+            )
+            if not value
+        ]
+        if missing:
+            raise RuntimeError(f"Required configuration is missing: {', '.join(missing)}")
+        webhook_url = urlsplit(settings.khpay_webhook_url)
+        if (
+            webhook_url.scheme != "https"
+            or not webhook_url.netloc
+            or webhook_url.path.rstrip("/") != "/webhook/khpay"
+        ):
+            raise RuntimeError("KHPAY_WEBHOOK_URL must be the public HTTPS /webhook/khpay endpoint")
+
+        supabase = await acreate_client(settings.supabase_url, settings.supabase_service_role_key)
+        store = Store(supabase)
+        app.state.store = store
+        await bot.delete_my_commands()
+        register_handlers(dispatcher, bot, store, payments, reseller, settings)
+        polling_task = asyncio.create_task(dispatcher.start_polling(bot))
+        reconcile_task = asyncio.create_task(
+            reconcile_payments(bot, store, payments, reseller, settings)
+        )
         yield
     finally:
-        polling_task.cancel()
-        reconcile_task.cancel()
-        await asyncio.gather(polling_task, reconcile_task, return_exceptions=True)
-        await bot.session.close()
-        await payments.close()
-        await reseller.close()
+        tasks = [task for task in (polling_task, reconcile_task) if task is not None]
+        for task in tasks:
+            task.cancel()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
+        cleanup_results = await asyncio.gather(
+            bot.session.close(),
+            payments.close(),
+            reseller.close(),
+            return_exceptions=True,
+        )
+        for result in cleanup_results:
+            if isinstance(result, BaseException):
+                logger.error(
+                    "Application resource cleanup failed",
+                    exc_info=(type(result), result, result.__traceback__),
+                )
 
 
 app = FastAPI(lifespan=lifespan)

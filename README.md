@@ -5,7 +5,7 @@ This Telegram bot sells Free Fire Like packages with admin-editable prices, crea
 ## Setup
 
 1. Create a Supabase project and run [`schema.sql`](./schema.sql) in its SQL editor. **This migration drops all existing `users`, `orders`, `package_prices`, `bot_settings`, `categories`, `products`, and `stock_items` data.** Back up anything you need first. The application never runs this destructive migration automatically.
-2. Copy `.env.example` to `.env` and configure the Telegram token, `TELEGRAM_ADMIN_IDS`, `ADMIN_GROUP_ID`, Supabase service-role credentials, the KHPAY API key, webhook secret and public webhook URL, and the reseller credentials.
+2. Copy `.env.example` to `.env` and configure the Telegram token, `TELEGRAM_ADMIN_IDS`, `ADMIN_GROUP_ID`, Supabase service-role credentials, the KHPAY API key, webhook secret and public webhook URL, and the reseller credentials. If startup reports Telegram `Unauthorized`, replace `BOT_TOKEN` with the current token from BotFather.
 3. Configure the KHPAY webhook URL as `https://<your-public-host>/webhook/khpay`. The app verifies `X-Webhook-Signature` or `X-KHPAY-Signature` using the raw request body and `KHPAY_WEBHOOK_SECRET`.
 4. Install dependencies with `pip install -r requirements.txt`.
 5. Start the service with `python -m app.main`.
