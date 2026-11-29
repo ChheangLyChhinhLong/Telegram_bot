@@ -2247,9 +2247,9 @@ def welcome_keyboard(user_id: int, settings: Settings) -> ReplyKeyboardMarkup:
         [
             [
                 KeyboardButton(text="👤 ACCOUNT", style="primary"),
-                KeyboardButton(text="💰 ADD FUNDS", style="success"),
+                KeyboardButton(text="💰 ADD FUNDS", style="primary"),
             ],
-            [KeyboardButton(text="🛍 BUY NOW", style="primary")],
+            [KeyboardButton(text="🛍 BUY NOW", style="success")],
         ]
     )
     return ReplyKeyboardMarkup(keyboard=rows, resize_keyboard=True, is_persistent=True)

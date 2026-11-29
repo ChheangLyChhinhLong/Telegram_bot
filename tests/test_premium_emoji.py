@@ -11,6 +11,20 @@ from aiogram.types import (
 from app.premium_emoji import PREMIUM_EMOJI_IDS, prepare_telegram_method
 
 
+def test_shop_button_premium_emoji_ids_match_the_updated_ids():
+    assert {
+        "⚙️": PREMIUM_EMOJI_IDS["⚙️"],
+        "👤": PREMIUM_EMOJI_IDS["👤"],
+        "🛍": PREMIUM_EMOJI_IDS["🛍"],
+        "💰": PREMIUM_EMOJI_IDS["💰"],
+    } == {
+        "⚙️": "6073664281503605670",
+        "👤": "5422683699130933153",
+        "🛍": "628484773754858337",
+        "💰": "6228765605080605101",
+    }
+
+
 def test_premium_emoji_ids_render_in_html_and_reply_keyboard():
     bot = Bot("123456:ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghi")
     markup = ReplyKeyboardMarkup(
