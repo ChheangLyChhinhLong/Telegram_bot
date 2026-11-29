@@ -9,8 +9,9 @@ from app.security import stock_fingerprint
 
 
 class _RetryingRequestBuilder:
-    def __init__(self, builder: Any) -> None:
+    def __init__(self, builder: Any, retryable: bool | None = None) -> None:
         self._builder = builder
+        self._retryable = retryable
 
     def __getattr__(self, name: str) -> Any:
         attr = getattr(self._builder, name)
@@ -18,11 +19,18 @@ class _RetryingRequestBuilder:
             return attr
 
         def wrapper(*args: Any, **kwargs: Any) -> "_RetryingRequestBuilder":
-            return _RetryingRequestBuilder(attr(*args, **kwargs))
+            retryable = self._retryable
+            if name in {"insert", "upsert", "update", "delete"}:
+                retryable = False
+            elif name == "select" and retryable is None:
+                retryable = True
+            return _RetryingRequestBuilder(attr(*args, **kwargs), retryable)
 
         return wrapper
 
     async def execute(self, *args: Any, **kwargs: Any) -> Any:
+        if not self._retryable:
+            return await self._builder.execute(*args, **kwargs)
         last_error: Exception | None = None
         for attempt in range(3):
             try:
@@ -56,7 +64,9 @@ class _RetryingSupabaseClient:
         return _RetryingRequestBuilder(self._client.table(*args, **kwargs))
 
     def rpc(self, *args: Any, **kwargs: Any) -> _RetryingRequestBuilder:
-        return _RetryingRequestBuilder(self._client.rpc(*args, **kwargs))
+        return _RetryingRequestBuilder(
+            self._client.rpc(*args, **kwargs), retryable=False
+        )
 
 
 class Store:

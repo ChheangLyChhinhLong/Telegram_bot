@@ -27,7 +27,6 @@ async def main() -> None:
         from aiogram import Bot
 
         from app.bot import notify_stock_added
-        from app.store import Store
 
         bot = Bot(os.environ["BOT_TOKEN"])
         try:

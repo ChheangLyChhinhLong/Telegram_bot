@@ -139,7 +139,7 @@ Webhook និង ABA deep link ត្រូវការអាសយដ្ឋា
 
 4. បើកបញ្ជីមុខទំនិញដែលទើបបង្កើត ហើយចុច **Add product package**។ Wizard នឹងសួរតាមលំដាប់៖ ឈ្មោះ, ព័ត៌មានលម្អិត, តម្លៃអតិថិជន និងតម្លៃ Reseller។ មេឌៀប្រើរួមពី Catalog ដូច្នេះមិនចាំបាច់ផ្ញើម្តងទៀតទេ។ ចុច **Skip** លើជំហានស្រេចចិត្តដើម្បីរំលង; ប្រើ **Back** ដើម្បីកែជំហានមុន ហើយនៅទំព័រ Review ក៏អាចត្រឡប់ទៅកែវិញបាន។ ឈ្មោះ និងតម្លៃអតិថិជនត្រូវបញ្ចូល។ ពិនិត្យព័ត៌មាន រួចចុច **Confirm save**។ ចុច **Cancel** បានគ្រប់ជំហាន។
 
-តម្លៃទាំងពីរត្រូវធំជាងសូន្យ។ តម្លៃ Reseller អាចស្មើ ឬខ្ពស់ជាងតម្លៃអតិថិជនបាន។ Media ជាជម្រើស ហើយកំណត់តែម្តងនៅ Catalog ដើម្បីប្រើរួមសម្រាប់ Packages ទាំងអស់។ អ្នកអាចផ្ញើរូបភាព, វីដេអូ, GIF ឬឯកសារ; Bot upload file ទៅ Cloudinary ហើយ Supabase រក្សាទុក HTTPS URL។ Telegram post link ដែល paste នឹងរក្សាទុកជាតំណដើម ហើយត្រូវប្រាកដថា Bot អាចចូល source chat/channel បាន។ Catalog media បង្ហាញជាមួយបញ្ជី Packages និងទំព័រលម្អិតរបស់ Package; Wizard Package មិនមានជំហាន Media ដាច់ដោយឡែកទៀតទេ។
+តម្លៃទាំងពីរត្រូវធំជាងសូន្យ។ តម្លៃ Reseller អាចស្មើ ឬខ្ពស់ជាងតម្លៃអតិថិជនបាន។ Media ជាជម្រើស ហើយកំណត់តែម្តងនៅ Catalog ដើម្បីប្រើរួមសម្រាប់ Packages ទាំងអស់។ អ្នកអាចផ្ញើរូបភាព, វីដេអូ, GIF ឬឯកសារ; Bot upload file ទៅ Cloudinary ហើយ Supabase រក្សាទុក HTTPS URL។ Telegram post link ដែល paste នឹងរក្សាទុកជាតំណដើម ហើយត្រូវប្រាកដថា Bot អាចចូល source chat/channel បាន។ Catalog media បង្ហាញជាមួយបញ្ជី Packages និងទំព័រលម្អិតរបស់ Package នៅក្នុងសារតែមួយជាមួយប៊ូតុង។ បើផ្ញើ album, media item ដំបូងត្រូវបានប្រើជារូបគម្របសារម៉ឺនុយ ព្រោះ Telegram មិនអនុញ្ញាត inline keyboard លើ media group ទេ។ Wizard Package មិនមានជំហាន Media ដាច់ដោយឡែកទៀតទេ។
 
 ឈ្មោះ និងព័ត៌មានលម្អិតអាចមាន Unicode fancy fonts និង emoji។ Telegram Premium custom emoji ត្រូវបានរក្សាទុក និងបង្ហាញក្នុងសារ។ សម្រាប់ប៊ូតុង Catalog/Package, Premium emoji ដែលដាក់នៅដើមឈ្មោះនឹងបង្ហាញជារូបតំណាង button ហើយមិនស្ទួន fallback emoji ក្នុងអក្សរទេ; custom emoji ផ្សេងទៀតនៅក្នុងឈ្មោះបង្ហាញជា fallback ធម្មតា។ អត្ថបទដែល Admin បញ្ចូលជាឈ្មោះ Catalog/Package នឹងប្រើជាអក្សរ button ទាំងមូល ដោយមិនបន្ថែម emoji prefix ដោយស្វ័យប្រវត្តិ។
 
@@ -221,7 +221,7 @@ values
 on conflict (key) do update set value = excluded.value;
 ```
 
-ចាប់ផ្តើមប្រើ bot ដោយផ្ញើ `/start`។ អ្នកប្រើថ្មីត្រូវជ្រើសភាសាមុន ដោយ **ភាសាខ្មែរ** ជាជម្រើសដំបូង និងជាភាសាលំនាំដើម; បន្ទាប់ពីជ្រើសរួច Bot នឹងរក្សាទុកជម្រើស ហើយបង្ហាញ Welcome media និងម៉ឺនុយ។
+ចាប់ផ្តើមប្រើ bot ដោយផ្ញើ `/start`។ ផ្ញើ `/menu` ដើម្បីបង្ហាញ Welcome និងប៊ូតុងមេឡើងវិញ ឬ `/help` ដើម្បីបង្ហាញម៉ឺនុយសកម្មភាព។ អ្នកប្រើថ្មីត្រូវជ្រើសភាសាមុន ដោយ **ភាសាខ្មែរ** ជាជម្រើសដំបូង និងជាភាសាលំនាំដើម; បន្ទាប់ពីជ្រើសរួច Bot នឹងរក្សាទុកជម្រើស ហើយបង្ហាញ Welcome media និងម៉ឺនុយ។
 
 ### Wallet និងម៉ឺនុយ
 

@@ -6,8 +6,10 @@ import json
 import logging
 import re
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
+from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -19,6 +21,7 @@ from aiogram import Bot, Dispatcher, F, Router
 from aiogram.exceptions import (
     TelegramAPIError,
     TelegramBadRequest,
+    TelegramForbiddenError,
     TelegramNetworkError,
     TelegramRetryAfter,
     TelegramServerError,
@@ -26,9 +29,12 @@ from aiogram.exceptions import (
 from aiogram.types import (
     BufferedInputFile,
     CallbackQuery,
+    Chat,
     CopyTextButton,
+    FSInputFile,
     InlineKeyboardButton,
     InlineKeyboardMarkup,
+    InputMediaAnimation,
     InputMediaPhoto,
     InputMediaVideo,
     KeyboardButton,
@@ -66,6 +72,16 @@ class InputValidationError(ValueError):
     pass
 
 
+@dataclass(frozen=True)
+class ScreenSnapshot:
+    content: str | None
+    entities: list[MessageEntity] | None
+    media_type: str | None
+    media_file_id: str | None
+    reply_markup: InlineKeyboardMarkup | None
+    auxiliary: tuple["ScreenSnapshot", ...] = ()
+
+
 pending_stock_upload: dict[int, str] = {}
 pending_admin_input: dict[int, tuple[str, str | None]] = {}
 pending_admin_media: dict[int, dict[str, Any]] = {}
@@ -77,8 +93,13 @@ broadcast_tasks: dict[str, asyncio.Task[None]] = {}
 broadcast_active_keys: dict[int, str] = {}
 welcome_message_ids: dict[int, int] = {}
 active_screen_auxiliary_message_ids: dict[int, list[int]] = {}
+active_screen_auxiliary_messages: dict[int, list[Message]] = {}
 menu_keyboard_messages: dict[int, Message] = {}
 active_screen_messages: dict[int, Message] = {}
+active_screen_media_references: dict[int, str] = {}
+active_shop_screen_ids: dict[int, int] = {}
+shop_navigation_locks: dict[int, asyncio.Lock] = {}
+navigation_history: dict[int, list["ScreenSnapshot"]] = {}
 user_language_cache: dict[int, str] = {}
 welcome_media_cache: dict[str, str] | None = None
 bot_full_name = ""
@@ -88,6 +109,7 @@ payment_message_ids: dict[str, tuple[int, int]] = {}
 PHNOM_PENH_TIMEZONE = timezone(timedelta(hours=7), "Asia/Phnom_Penh")
 CATALOG_PAGE_SIZE = 8
 ADMIN_STOCK_PAGE_SIZE = 5
+MAX_NAVIGATION_HISTORY = 50
 ADMIN_WIZARD_STEPS = {
     "product": (
         "name",
@@ -197,6 +219,13 @@ def package_id_from_start(text: str) -> str | None:
         return None
     product_id = payload[len(prefix) :]
     return product_id or None
+
+
+def telegram_command_name(text: str) -> str | None:
+    parts = text.strip().split(maxsplit=1)
+    if not parts or not parts[0].startswith("/"):
+        return None
+    return parts[0].split("@", 1)[0].casefold()
 
 
 def stock_notification_url(bot_username: str, product_id: str) -> str:
@@ -504,6 +533,10 @@ async def edit_text_message(
         return await message.answer(
             text, parse_mode=parse_mode, reply_markup=reply_markup
         )
+    if isinstance(reply_markup, ReplyKeyboardMarkup):
+        return await message.answer(
+            text, parse_mode=parse_mode, reply_markup=reply_markup
+        )
     if getattr(message, "text", None) is None:
         sent = await message.answer(
             text, parse_mode=parse_mode, reply_markup=reply_markup
@@ -555,6 +588,18 @@ async def delete_active_screen_auxiliary_messages(bot: Bot, user_id: int) -> Non
             await bot.delete_message(user_id, message_id)
         except TelegramBadRequest:
             logger.debug("Could not delete auxiliary screen message %s", message_id)
+    active_screen_auxiliary_messages.pop(user_id, None)
+
+
+def track_active_screen_auxiliary_messages(
+    user_id: int, messages: list[Message]
+) -> None:
+    if not messages:
+        return
+    active_screen_auxiliary_message_ids[user_id] = [
+        message.message_id for message in messages
+    ]
+    active_screen_auxiliary_messages[user_id] = messages
 
 
 def message_user_id(message: Message) -> int | None:
@@ -569,6 +614,8 @@ def message_user_id(message: Message) -> int | None:
 
 async def clear_active_screen(user_id: int, keep_message_id: int | None = None) -> None:
     previous = active_screen_messages.pop(user_id, None)
+    active_screen_media_references.pop(user_id, None)
+    active_shop_screen_ids.pop(user_id, None)
     menu_message = menu_keyboard_messages.get(user_id)
     if (
         previous
@@ -593,6 +640,8 @@ async def switch_active_screen(
     menu_message = menu_keyboard_messages.get(user_id)
     previous_deleted = False
     if previous and previous.message_id != sent.message_id:
+        active_screen_media_references.pop(user_id, None)
+        active_shop_screen_ids.pop(user_id, None)
         if (
             active_screen_auxiliary_message_ids.get(user_id)
             and not preserve_auxiliary_messages
@@ -632,6 +681,225 @@ async def switch_active_screen(
     return sent
 
 
+def snapshot_screen(message: Message) -> ScreenSnapshot | None:
+    content = message.text
+    entities = message.entities
+    if content is None:
+        content = message.caption
+        entities = message.caption_entities
+
+    media_type = None
+    media_file_id = None
+    for candidate in (
+        "photo",
+        "video",
+        "animation",
+        "document",
+        "audio",
+        "voice",
+        "video_note",
+        "sticker",
+    ):
+        media = getattr(message, candidate, None)
+        if media:
+            if candidate == "photo":
+                media = media[-1]
+            media_type = candidate
+            media_file_id = media.file_id
+            break
+
+    if content is None and media_file_id is None:
+        return None
+    reply_markup = message.reply_markup
+    return ScreenSnapshot(
+        content=content,
+        entities=entities,
+        media_type=media_type,
+        media_file_id=media_file_id,
+        reply_markup=(
+            reply_markup if isinstance(reply_markup, InlineKeyboardMarkup) else None
+        ),
+    )
+
+
+def remember_screen(user_id: int, message: Message) -> None:
+    snapshot = snapshot_screen(message)
+    if snapshot is not None:
+        auxiliary = tuple(
+            item_snapshot
+            for item in active_screen_auxiliary_messages.get(user_id, [])
+            if (item_snapshot := snapshot_screen(item)) is not None
+        )
+        if auxiliary:
+            snapshot = ScreenSnapshot(
+                content=snapshot.content,
+                entities=snapshot.entities,
+                media_type=snapshot.media_type,
+                media_file_id=snapshot.media_file_id,
+                reply_markup=snapshot.reply_markup,
+                auxiliary=auxiliary,
+            )
+        history = navigation_history.setdefault(user_id, [])
+        history.append(snapshot)
+        if len(history) > MAX_NAVIGATION_HISTORY:
+            del history[0]
+
+
+def is_back_button_callback(message: Message, callback_data: str | None) -> bool:
+    markup = message.reply_markup
+    if not isinstance(markup, InlineKeyboardMarkup) or not callback_data:
+        return False
+    for row in markup.inline_keyboard:
+        for button in row:
+            label = button.text.casefold()
+            if button.callback_data == callback_data and (
+                "back" in label or "ត្រឡប់" in label
+            ):
+                return True
+    return False
+
+
+async def restore_screen_snapshot(
+    bot: Bot, chat_id: int, snapshot: ScreenSnapshot
+) -> tuple[Message, list[Message]]:
+    auxiliary_messages = []
+    for auxiliary in snapshot.auxiliary:
+        sent_auxiliary = await send_screen_snapshot(bot, chat_id, auxiliary)
+        auxiliary_messages.append(sent_auxiliary)
+    sent = await send_screen_snapshot(bot, chat_id, snapshot)
+    return sent, auxiliary_messages
+
+
+async def send_screen_snapshot(
+    bot: Bot, chat_id: int, snapshot: ScreenSnapshot
+) -> Message:
+    if snapshot.media_type and snapshot.media_file_id:
+        sender = getattr(bot, f"send_{snapshot.media_type}")
+        kwargs: dict[str, Any] = {
+            snapshot.media_type: snapshot.media_file_id,
+            "reply_markup": snapshot.reply_markup,
+        }
+        if snapshot.content is not None and snapshot.media_type not in {
+            "video_note",
+            "sticker",
+        }:
+            kwargs["caption"] = snapshot.content
+            kwargs["caption_entities"] = snapshot.entities
+        return await sender(chat_id, **kwargs)
+    if snapshot.content is None:
+        raise ValueError("Cannot restore a screen without text or media")
+    return await bot.send_message(
+        chat_id,
+        snapshot.content,
+        entities=snapshot.entities,
+        reply_markup=snapshot.reply_markup,
+    )
+
+
+async def navigation_callback_middleware(
+    handler: Callable[..., Awaitable[Any]],
+    event: CallbackQuery,
+    data: dict[str, Any],
+) -> Any:
+    message = event.message
+    if not isinstance(message, Message):
+        return await handler(event, data)
+
+    user_id = event.from_user.id
+    callback_data = event.data or ""
+    is_shop_action = bool(
+        callback_data.startswith(
+            ("c:", "p:", "qty:", "shop:catalogs:", "shop:packages:")
+        )
+        or (
+            callback_data == "home"
+            and active_shop_screen_ids.get(user_id) == message.message_id
+        )
+        or callback_data == "shop"
+    )
+    if is_shop_action:
+        lock = shop_navigation_locks.setdefault(user_id, asyncio.Lock())
+        async with lock:
+            active = active_screen_messages.get(user_id)
+            if active and active.message_id != message.message_id:
+                await event.answer(
+                    copy(
+                        user_language_cache.get(user_id, "km"),
+                        "ម៉ឺនុយនេះបានធ្វើបច្ចុប្បន្នភាពហើយ។ សូមប្រើម៉ឺនុយចុងក្រោយ។",
+                        "This menu has been updated. Please use the latest menu.",
+                    )
+                )
+                return None
+            if active and isinstance(active.reply_markup, InlineKeyboardMarkup):
+                current_callbacks = {
+                    button.callback_data
+                    for row in active.reply_markup.inline_keyboard
+                    for button in row
+                }
+                if callback_data not in current_callbacks:
+                    await event.answer(
+                        copy(
+                            user_language_cache.get(user_id, "km"),
+                            "ម៉ឺនុយនេះបានធ្វើបច្ចុប្បន្នភាពហើយ។ សូមប្រើម៉ឺនុយចុងក្រោយ។",
+                            "This menu has been updated. Please use the latest menu.",
+                        )
+                    )
+                    return None
+            if callback_data == "shop":
+                active = active_screen_messages.get(user_id)
+                if active is None or active.message_id == message.message_id:
+                    remember_screen(user_id, active or message)
+            elif callback_data == "home":
+                active_shop_screen_ids.pop(user_id, None)
+                navigation_history.pop(user_id, None)
+            return await handler(event, data)
+
+    history = navigation_history.get(user_id, [])
+    is_back = is_back_button_callback(message, event.data)
+    if is_back:
+        if not history:
+            await event.answer(
+                "មិនមានទំព័រមុនទេ។ / No previous screen.",
+                show_alert=True,
+            )
+            return None
+        snapshot = history[-1]
+        result = await handler(event, data)
+        bot = data.get("bot") or message.bot
+        sent, auxiliary_messages = await restore_screen_snapshot(
+            bot, user_id, snapshot
+        )
+        history.pop()
+        if not history:
+            navigation_history.pop(user_id, None)
+        await switch_active_screen(user_id, sent)
+        track_active_screen_auxiliary_messages(user_id, auxiliary_messages)
+        return result
+
+    if event.data != "noop":
+        active = active_screen_messages.get(user_id)
+        if active is None or active.message_id == message.message_id:
+            remember_screen(user_id, active or message)
+    return await handler(event, data)
+
+
+async def navigation_message_middleware(
+    handler: Callable[..., Awaitable[Any]],
+    event: Message,
+    data: dict[str, Any],
+) -> Any:
+    user = event.from_user
+    if user and not getattr(user, "is_bot", False):
+        active = active_screen_messages.get(user.id)
+        if active and active.message_id != event.message_id:
+            remember_screen(user.id, active)
+    return await handler(event, data)
+
+
+router.callback_query.outer_middleware.register(navigation_callback_middleware)
+router.message.outer_middleware.register(navigation_message_middleware)
+
+
 async def send_replacing_screen(
     message: Message,
     user_id: int,
@@ -641,6 +909,7 @@ async def send_replacing_screen(
     reply_markup: InlineKeyboardMarkup | ReplyKeyboardMarkup | None = None,
     preserve_auxiliary_messages: bool = False,
 ) -> Message:
+    active_shop_screen_ids.pop(user_id, None)
     previous = active_screen_messages.get(user_id)
     sender = getattr(message, "from_user", None)
     target = previous or (
@@ -685,6 +954,10 @@ async def send_replacing_screen(
     )
 
 
+def remember_shop_screen(user_id: int, message: Message) -> None:
+    active_shop_screen_ids[user_id] = message.message_id
+
+
 async def update_active_screen(
     user_id: int,
     text: str,
@@ -693,6 +966,7 @@ async def update_active_screen(
     parse_mode: str | None = None,
     reply_markup: InlineKeyboardMarkup | ReplyKeyboardMarkup | None = None,
 ) -> Message | None:
+    active_shop_screen_ids.pop(user_id, None)
     previous = active_screen_messages.get(user_id)
     if previous is None:
         if input_message is None:
@@ -887,7 +1161,7 @@ def order_history_keyboard(
         )
     if navigation:
         rows.append(navigation)
-    rows.append(back_button(language=language))
+    rows.append(back_button("account", language))
     return keyboard(rows)
 
 
@@ -1655,7 +1929,7 @@ async def send_welcome_content(
     reply_markup: ReplyKeyboardMarkup,
     *,
     via_bot: bool = False,
-) -> tuple[Message, list[int]]:
+) -> tuple[Message, list[Message]]:
     reference = stored_telegram_content_reference(media_value)
     if reference:
         media_bot = target if via_bot else target.bot
@@ -1675,7 +1949,7 @@ async def send_welcome_content(
                 parse_mode="HTML",
                 reply_markup=reply_markup,
             )
-        return sent, [item.message_id for item in copied]
+        return sent, copied
 
     media = await send_cloudinary_media(
         target,
@@ -1687,7 +1961,7 @@ async def send_welcome_content(
         reply_markup=reply_markup,
     )
     if media:
-        return media[0], [item.message_id for item in media[1:]]
+        return media[0], media[1:]
     if via_bot:
         sent = await target.send_message(
             chat_id,
@@ -1712,23 +1986,28 @@ async def edit_media_screen(
     parse_mode: str | None = "HTML",
     reply_markup: InlineKeyboardMarkup | None = None,
 ) -> Message | None:
-    if not (message.photo or message.video) or stored_telegram_content_reference(
-        media_value
-    ):
+    if not (
+        message.photo or message.video or getattr(message, "animation", None)
+    ) or stored_telegram_content_reference(media_value):
         return None
     media_urls = cloudinary_media_urls(media_value)
     if len(media_urls) != 1:
         return None
+    media_path = Path(media_urls[0]).expanduser()
+    media = FSInputFile(media_path) if media_path.is_file() else media_urls[0]
     media_method = cloudinary_media_method(media_urls[0], fallback)
-    if media_method not in {"photo", "video"}:
+    if media_method not in {"photo", "video", "animation"}:
         return None
-    media = (
-        InputMediaVideo(media=media_urls[0], caption=text, parse_mode=parse_mode)
-        if media_method == "video"
-        else InputMediaPhoto(media=media_urls[0], caption=text, parse_mode=parse_mode)
+    media_types = {
+        "photo": InputMediaPhoto,
+        "video": InputMediaVideo,
+        "animation": InputMediaAnimation,
+    }
+    input_media = media_types[media_method](
+        media=media, caption=text, parse_mode=parse_mode
     )
     try:
-        return await message.edit_media(media=media, reply_markup=reply_markup)
+        return await message.edit_media(media=input_media, reply_markup=reply_markup)
     except TelegramBadRequest as exc:
         error = str(exc).casefold()
         if "message is not modified" in error:
@@ -1744,6 +2023,181 @@ async def edit_media_screen(
         ):
             return None
         raise
+
+
+async def send_media_screen(
+    bot: Bot,
+    message: Message,
+    user_id: int,
+    media_value: str,
+    text: str,
+    fallback: str,
+    reply_markup: InlineKeyboardMarkup,
+    *,
+    edit_message: bool = True,
+) -> Message | None:
+    try:
+        reference = stored_telegram_content_reference(media_value)
+    except ValueError:
+        logger.warning(
+            "Invalid Telegram catalog media reference for user %s",
+            user_id,
+            exc_info=True,
+        )
+        return None
+    if reference:
+        if (
+            edit_message
+            and active_screen_media_references.get(user_id) == reference
+            and getattr(message, "caption", None) is not None
+        ):
+            try:
+                sent = await message.edit_caption(
+                    caption=text,
+                    parse_mode="HTML",
+                    reply_markup=reply_markup,
+                )
+            except TelegramBadRequest as exc:
+                if "message is not modified" in str(exc).casefold():
+                    sent = message
+                elif any(
+                    reason in str(exc).casefold()
+                    for reason in (
+                        "message can't be edited",
+                        "message to edit not found",
+                    )
+                ):
+                    sent = None
+                else:
+                    raise
+            if sent is not None:
+                return await switch_active_screen(user_id, sent)
+
+        decoded = decode_telegram_content_reference(reference)
+        if not decoded:
+            return None
+        source_chat_id, message_ids = decoded
+        chat_id = message.chat.id if message.chat else user_id
+        try:
+            copied = await bot.copy_message(
+                chat_id=chat_id,
+                from_chat_id=source_chat_id,
+                message_id=message_ids[0],
+                caption=text,
+                parse_mode="HTML",
+                reply_markup=reply_markup,
+            )
+        except (TelegramBadRequest, TelegramForbiddenError):
+            logger.warning(
+                "Could not copy catalog media for Telegram user %s",
+                user_id,
+                exc_info=True,
+            )
+            return None
+
+        chat = message.chat or Chat(id=chat_id, type="private")
+        sent = Message(
+            message_id=copied.message_id,
+            date=getattr(message, "date", datetime.now(timezone.utc)),
+            chat=chat,
+            caption=text,
+            reply_markup=reply_markup,
+        ).as_(bot)
+        sent = await switch_active_screen(
+            user_id,
+            sent,
+            message if copied.message_id != message.message_id else None,
+        )
+        active_screen_media_references[user_id] = reference
+        return sent
+
+    media_urls = cloudinary_media_urls(media_value)
+    if not media_urls:
+        return None
+    screen_media = media_urls[0]
+
+    if edit_message and (
+        getattr(message, "photo", None)
+        or getattr(message, "video", None)
+        or getattr(message, "animation", None)
+    ):
+        try:
+            edited = await edit_media_screen(
+                message,
+                screen_media,
+                text,
+                fallback,
+                parse_mode="HTML",
+                reply_markup=reply_markup,
+            )
+        except (OSError, TelegramBadRequest, ValueError):
+            logger.warning(
+                "Could not edit catalog media for Telegram user %s",
+                user_id,
+                exc_info=True,
+            )
+            return None
+        if edited is not None:
+            active_screen_media_references.pop(user_id, None)
+            return await switch_active_screen(user_id, edited)
+
+    media_path = Path(screen_media).expanduser()
+    if not media_path.is_file() and (
+        screen_media.startswith((".", "/", "\\"))
+        or "/" in screen_media
+        or "\\" in screen_media
+    ) and urlsplit(screen_media).scheme not in {"http", "https"}:
+        logger.warning(
+            "Catalog media path does not exist for Telegram user %s",
+            user_id,
+        )
+        return None
+
+    try:
+        if media_path.is_file():
+            media_method = cloudinary_media_method(screen_media, fallback)
+            sender = getattr(message, f"answer_{media_method}")
+            media_argument = {
+                "photo": "photo",
+                "video": "video",
+                "animation": "animation",
+                "audio": "audio",
+                "document": "document",
+            }[media_method]
+            sent = await sender(
+                **{media_argument: FSInputFile(media_path)},
+                caption=text,
+                parse_mode="HTML",
+                reply_markup=reply_markup,
+            )
+            sent_messages = [sent]
+        else:
+            sent_messages = await send_cloudinary_media(
+                message,
+                screen_media,
+                fallback=fallback,
+                caption=text,
+                parse_mode="HTML",
+                reply_markup=reply_markup,
+            )
+    except (OSError, TelegramBadRequest, ValueError):
+        logger.warning(
+            "Could not send catalog media for Telegram user %s",
+            user_id,
+            exc_info=True,
+        )
+        return None
+
+    if not sent_messages:
+        return None
+    active_screen_media_references.pop(user_id, None)
+    return await switch_active_screen(
+        user_id,
+        sent_messages[0],
+        message
+        if sent_messages[0].message_id != message.message_id
+        else None,
+    )
 
 
 def menu(
@@ -1987,7 +2441,7 @@ def wallet_deposit_keyboard(language: str = "km") -> InlineKeyboardMarkup:
                     callback_data="wallet:custom",
                 )
             ],
-            back_button("home", language),
+            back_button("account", language),
         ]
     )
     return keyboard(rows)
@@ -2016,7 +2470,7 @@ def wallet_payment_method_keyboard(
         ]
         for method in payment_methods
     ]
-    rows.append(back_button("home", language))
+    rows.append(back_button("wallet:deposit", language))
     return keyboard(rows)
 
 
@@ -2544,35 +2998,14 @@ async def send_welcome(
             media_settings.get("welcome_video_url")
             or media_settings.get("welcome_photo_url")
         )
-        welcome_message = None
-        if previous_message and welcome_media:
-            welcome_message = await edit_media_screen(
-                previous_message,
-                welcome_media,
-                text,
-                "video" if media_settings.get("welcome_video_url") else "photo",
-                reply_markup=InlineKeyboardMarkup(inline_keyboard=[]),
-            )
-        if (
-            welcome_message is None
-            and previous_message
-            and not welcome_media
-            and getattr(previous_message, "text", None) is not None
-        ):
-            welcome_message = await edit_text_message(
-                previous_message, text, parse_mode="HTML"
-            )
-        if welcome_message:
-            welcome_content_message_ids = []
-        else:
-            welcome_message, welcome_content_message_ids = await send_welcome_content(
-                message,
-                user.id,
-                text,
-                welcome_media,
-                "video" if media_settings.get("welcome_video_url") else "photo",
-                reply_markup,
-            )
+        welcome_message, welcome_content_messages = await send_welcome_content(
+            message,
+            user.id,
+            text,
+            welcome_media,
+            "video" if media_settings.get("welcome_video_url") else "photo",
+            reply_markup,
+        )
         previous_screen_was_edited = bool(
             previous_message
             and welcome_message.message_id == previous_message.message_id
@@ -2586,9 +3019,12 @@ async def send_welcome(
             welcome_message_ids.pop(user.id, None)
         welcome_message_ids[user.id] = welcome_message.message_id
         menu_keyboard_messages[user.id] = welcome_message
+        active_screen_media_references.pop(user.id, None)
+        active_shop_screen_ids.pop(user.id, None)
         active_screen_messages[user.id] = welcome_message
-        if welcome_content_message_ids:
-            active_screen_auxiliary_message_ids[user.id] = welcome_content_message_ids
+        track_active_screen_auxiliary_messages(
+            user.id, welcome_content_messages
+        )
         task = asyncio.create_task(
             finish_immediate_welcome(
                 message,
@@ -2636,35 +3072,14 @@ async def send_welcome(
         settings_data.get("welcome_video_url")
         or settings_data.get("welcome_photo_url")
     )
-    welcome_message = None
-    if previous_message and welcome_reference:
-        welcome_message = await edit_media_screen(
-            previous_message,
-            welcome_reference,
-            text,
-            "video" if settings_data.get("welcome_video_url") else "photo",
-            reply_markup=InlineKeyboardMarkup(inline_keyboard=[]),
-        )
-    if (
-        welcome_message is None
-        and previous_message
-        and not welcome_reference
-        and getattr(previous_message, "text", None) is not None
-    ):
-        welcome_message = await edit_text_message(
-            previous_message, text, parse_mode="HTML"
-        )
-    if welcome_message:
-        welcome_media_message_ids = []
-    else:
-        welcome_message, welcome_media_message_ids = await send_welcome_content(
-            message,
-            user.id,
-            text,
-            welcome_reference,
-            "video" if settings_data.get("welcome_video_url") else "photo",
-            reply_markup,
-        )
+    welcome_message, welcome_media_messages = await send_welcome_content(
+        message,
+        user.id,
+        text,
+        welcome_reference,
+        "video" if settings_data.get("welcome_video_url") else "photo",
+        reply_markup,
+    )
     await delete_active_screen_auxiliary_messages(message.bot, user.id)
     if previous_message and previous_message.message_id != welcome_message.message_id:
         await delete_replaced_message(previous_message)
@@ -2689,11 +3104,12 @@ async def send_welcome(
             logger.debug(
                 "Could not delete previous welcome message %s", previous_message_id
             )
-    if welcome_media_message_ids:
-        active_screen_auxiliary_message_ids[user.id] = welcome_media_message_ids
+    track_active_screen_auxiliary_messages(user.id, welcome_media_messages)
     await delete_replaced_message(message)
     welcome_message_ids[user.id] = welcome_message.message_id
     menu_keyboard_messages[user.id] = welcome_message
+    active_screen_media_references.pop(user.id, None)
+    active_shop_screen_ids.pop(user.id, None)
     active_screen_messages[user.id] = welcome_message
 
 
@@ -2722,34 +3138,15 @@ async def send_home_screen(
     video_url = settings_data.get("welcome_video_url")
     photo_url = settings_data.get("welcome_photo_url")
     welcome_reference = video_url or photo_url
-    sent = None
-    if previous_message and welcome_reference:
-        sent = await edit_media_screen(
-            previous_message,
-            welcome_reference,
-            text,
-            "video" if video_url else "photo",
-            reply_markup=InlineKeyboardMarkup(inline_keyboard=[]),
-        )
-    if (
-        sent is None
-        and previous_message
-        and not welcome_reference
-        and getattr(previous_message, "text", None) is not None
-    ):
-        sent = await edit_text_message(previous_message, text, parse_mode="HTML")
-    if sent:
-        media_message_ids = []
-    else:
-        sent, media_message_ids = await send_welcome_content(
-            bot,
-            user.id,
-            text,
-            welcome_reference,
-            "video" if video_url else "photo",
-            reply_markup,
-            via_bot=True,
-        )
+    sent, media_messages = await send_welcome_content(
+        bot,
+        user.id,
+        text,
+        welcome_reference,
+        "video" if video_url else "photo",
+        reply_markup,
+        via_bot=True,
+    )
     await delete_active_screen_auxiliary_messages(bot, user.id)
     if previous_message and previous_message.message_id != sent.message_id:
         await delete_replaced_message(previous_message)
@@ -2772,8 +3169,9 @@ async def send_home_screen(
             logger.debug(
                 "Could not delete previous welcome message %s", previous_message_id
             )
-    if media_message_ids:
-        active_screen_auxiliary_message_ids[user.id] = media_message_ids
+    track_active_screen_auxiliary_messages(user.id, media_messages)
+    active_screen_media_references.pop(user.id, None)
+    active_shop_screen_ids.pop(user.id, None)
     active_screen_messages[user.id] = sent
     welcome_message_ids[user.id] = sent.message_id
     menu_keyboard_messages[user.id] = sent
@@ -2957,6 +3355,9 @@ def register_handlers(
     payments: KHQRPayGateway,
     settings: Settings,
 ) -> None:
+    router.callback_query.handlers.clear()
+    router.message.handlers.clear()
+
     async def replace_callback_screen(
         callback: CallbackQuery,
         text: str,
@@ -3226,13 +3627,14 @@ def register_handlers(
             if screen_user_id is None:
                 await edit_text_message(message, text, **kwargs)
                 return
-            await send_replacing_screen(
+            sent = await send_replacing_screen(
                 message,
                 screen_user_id,
                 text,
                 parse_mode=kwargs.get("parse_mode"),
                 reply_markup=kwargs.get("reply_markup"),
             )
+            remember_shop_screen(screen_user_id, sent)
 
         categories = await store.categories()
         if not categories:
@@ -3302,7 +3704,6 @@ def register_handlers(
         *,
         catalog_page: int = 0,
         user_id: int | None = None,
-        preserve_catalog_media: bool = False,
     ) -> None:
         screen_user_id = user_id or message_user_id(message)
         catalog_back_target = f"shop:catalogs:{catalog_page}"
@@ -3311,14 +3712,14 @@ def register_handlers(
             if screen_user_id is None:
                 await edit_text_message(message, text, **kwargs)
                 return
-            await send_replacing_screen(
+            sent = await send_replacing_screen(
                 message,
                 screen_user_id,
                 text,
                 parse_mode=kwargs.get("parse_mode"),
                 reply_markup=kwargs.get("reply_markup"),
-                preserve_auxiliary_messages=preserve_catalog_media,
             )
+            remember_shop_screen(screen_user_id, sent)
 
         category_data = await store.category(category_id)
         if not category_data:
@@ -3335,19 +3736,36 @@ def register_handlers(
             return
         products = await store.products(category_id)
         if not products:
-            await render(
+            text = (
                 f"<b>{admin_text_html(category_data['name'], category_data.get('name_entities'))}</b>\n"
                 "───────────────────\n"
                 + copy(
                     language,
                     "បញ្ជីមុខទំនិញនេះមិនទាន់មានកញ្ចប់ទំនិញទេ។",
                     "This product list has no product packages yet.",
-                ),
-                parse_mode="HTML",
-                reply_markup=keyboard(
-                    [back_button(catalog_back_target, language)]
-                ),
+                )
             )
+            markup = keyboard([back_button(catalog_back_target, language)])
+            catalog_media = category_data.get("media_url")
+            if catalog_media and screen_user_id is not None:
+                sent = await send_media_screen(
+                    bot,
+                    message,
+                    screen_user_id,
+                    catalog_media,
+                    text,
+                    "photo",
+                    markup,
+                )
+                if sent is not None:
+                    remember_shop_screen(screen_user_id, sent)
+                    return
+                text += "\n\n" + copy(
+                    language,
+                    "⚠️ មិនអាចបង្ហាញរូបភាពបានទេ។",
+                    "⚠️ The image could not be displayed.",
+                )
+            await render(text, parse_mode="HTML", reply_markup=markup)
             return
         visible_products, page, page_count = paginate(products, page)
         stock_counts = await asyncio.gather(
@@ -3399,45 +3817,27 @@ def register_handlers(
                 "Choose a product package below:",
             )
         )
+        markup = keyboard(rows)
         catalog_media = category_data.get("media_url")
-        if catalog_media and not preserve_catalog_media:
-            media_reference = stored_telegram_content_reference(catalog_media)
-            if media_reference:
-                try:
-                    sent_media = await copy_telegram_content_reference(
-                        bot,
-                        message.chat.id if message.chat else message.from_user.id,
-                        media_reference,
-                    )
-                except TelegramAPIError as exc:
-                    logger.warning(
-                        "Could not copy category media for category %s: %s",
-                        category_id,
-                        exc,
-                    )
-                    sent_media = []
-            else:
-                sent_media = await send_cloudinary_media(
-                    message, catalog_media, fallback="photo"
-                )
-            markup = keyboard(rows)
-            if screen_user_id is not None:
-                await send_replacing_screen(
-                    message,
-                    screen_user_id,
-                    text,
-                    parse_mode="HTML",
-                    reply_markup=markup,
-                )
-                active_screen_auxiliary_message_ids[screen_user_id] = [
-                    item.message_id for item in sent_media
-                ]
-            else:
-                await message.answer(text, parse_mode="HTML", reply_markup=markup)
-            return
-        await render(
-            text, parse_mode="HTML", reply_markup=keyboard(rows)
-        )
+        if catalog_media and screen_user_id is not None:
+            sent = await send_media_screen(
+                bot,
+                message,
+                screen_user_id,
+                catalog_media,
+                text,
+                "photo",
+                markup,
+            )
+            if sent is not None:
+                remember_shop_screen(screen_user_id, sent)
+                return
+            text += "\n\n" + copy(
+                language,
+                "⚠️ មិនអាចបង្ហាញរូបភាពបានទេ។",
+                "⚠️ The image could not be displayed.",
+            )
+        await render(text, parse_mode="HTML", reply_markup=markup)
 
     async def show_how_to_buy(
         message: Message,
@@ -3530,11 +3930,24 @@ def register_handlers(
             )
             if replace_user_screen and user_id is not None:
                 await switch_active_screen(user_id, sent, message)
-                active_screen_auxiliary_message_ids[user_id] = [
-                    item.message_id
-                    for item in copied
-                    if item.message_id != sent.message_id
-                ]
+                track_active_screen_auxiliary_messages(
+                    user_id,
+                    [
+                        item
+                        for item in copied
+                        if item.message_id != sent.message_id
+                    ],
+                )
+            return
+        parsed_video = urlsplit(video)
+        if parsed_video.scheme not in {"http", "https"} or not parsed_video.netloc:
+            await answer(
+                copy(
+                    language,
+                    "Media ណែនាំមិនត្រឹមត្រូវទេ។ សូមកំណត់ Telegram post link ឬ HTTPS media URL ថ្មី។",
+                    "The tutorial media is invalid. Configure a Telegram post link or HTTPS media URL.",
+                )
+            )
             return
         if replace_user_screen and user_id is not None:
             active_screen = active_screen_messages.get(user_id)
@@ -3570,11 +3983,14 @@ def register_handlers(
         sent = sent_messages[0]
         if replace_user_screen and user_id is not None:
             await switch_active_screen(user_id, sent, message)
-            active_screen_auxiliary_message_ids[user_id] = [
-                item.message_id
-                for item in sent_messages[1:]
-                if item.message_id != sent.message_id
-            ]
+            track_active_screen_auxiliary_messages(
+                user_id,
+                [
+                    item
+                    for item in sent_messages[1:]
+                    if item.message_id != sent.message_id
+                ],
+            )
 
     async def show_admin_settings(
         message: Message, language: str, section: str | None = None
@@ -3921,7 +4337,7 @@ def register_handlers(
                                     url=install_group_url,
                                 )
                             ],
-                            back_button(language=language),
+                            back_button("account", language),
                         ]
                     ),
                 )
@@ -4484,6 +4900,14 @@ def register_handlers(
         )
         welcome_message_ids[callback.from_user.id] = welcome_message.message_id
 
+    @router.callback_query(F.data == "account")
+    async def account(callback: CallbackQuery) -> None:
+        await callback.answer()
+        language = await safe_user_language(store, callback.from_user.id)
+        await show_customer_action(
+            callback.message, callback.from_user, "account", language
+        )
+
     @router.callback_query(F.data == "language")
     async def language_menu(callback: CallbackQuery) -> None:
         await callback.answer()
@@ -4491,7 +4915,7 @@ def register_handlers(
         rows = [
             [InlineKeyboardButton(text="🇰🇭 ភាសាខ្មែរ", callback_data="lang:km")],
             [InlineKeyboardButton(text="🇺🇸 English", callback_data="lang:en")],
-            back_button("home", language),
+            back_button("account", language),
         ]
         await callback.message.edit_text(
             copy(language, "🌐 សូមជ្រើសរើសភាសា៖", "🌐 Choose your language:"),
@@ -4565,7 +4989,23 @@ def register_handlers(
         sent = await edit_text_message(
             callback.message,
             wallet_custom_amount_prompt(language),
-            reply_markup=keyboard([back_button("home", language)]),
+            reply_markup=keyboard([back_button("wallet:deposit", language)]),
+        )
+        await switch_active_screen(callback.from_user.id, sent)
+
+    @router.callback_query(F.data == "wallet:deposit")
+    async def wallet_deposit_prompt(callback: CallbackQuery) -> None:
+        language = await safe_user_language(store, callback.from_user.id)
+        await callback.answer()
+        sent = await edit_text_message(
+            callback.message,
+            copy(
+                language,
+                "💰 <b>ជ្រើសរើសចំនួនទឹកប្រាក់ដែលអ្នកចង់បញ្ចូល៖</b>",
+                "💰 <b>Choose the amount you want to deposit:</b>",
+            ),
+            parse_mode="HTML",
+            reply_markup=wallet_deposit_keyboard(language),
         )
         await switch_active_screen(callback.from_user.id, sent)
 
@@ -4868,7 +5308,6 @@ def register_handlers(
             is_reseller,
             catalog_page=int(catalog_page),
             user_id=callback.from_user.id,
-            preserve_catalog_media=True,
         )
 
     @router.callback_query(F.data.startswith("c:"))
@@ -4924,7 +5363,7 @@ def register_handlers(
             product_data,
             1,
             language,
-            edit_message=False,
+            edit_message=True,
             is_reseller=is_reseller,
             back_page=back_page,
             back_catalog_page=back_catalog_page,
@@ -5038,90 +5477,53 @@ def register_handlers(
         video_url = product_data.get("video_url")
         image_url = product_data.get("image_url")
         catalog_media_url = category_data.get("media_url") if category_data else None
-        media_url: str | None = None
-        media_is_video = False
         sent_message: Message | None = None
-        auxiliary_message_ids: list[int] = []
-        for candidate_url, candidate_is_video in (
-            (catalog_media_url, False),
-            (video_url, True),
-            (image_url, False),
+        media_unavailable = False
+        for candidate_url, fallback in (
+            (catalog_media_url, "photo"),
+            (video_url, "video"),
+            (image_url, "photo"),
         ):
             if not candidate_url:
                 continue
-            reference = stored_telegram_content_reference(candidate_url)
-            if reference:
-                try:
-                    copied = await copy_telegram_content_reference(
-                        bot,
-                        message.chat.id if message.chat else message.from_user.id,
-                        reference,
-                    )
-                except TelegramAPIError as exc:
-                    logger.warning(
-                        "Could not copy media for product %s: %s",
-                        product_data["id"],
-                        exc,
-                    )
-                    continue
-                sent_message = await message.answer(
-                    text, parse_mode="HTML", reply_markup=markup
-                )
-                if screen_user_id is not None:
-                    await switch_active_screen(
-                        screen_user_id,
-                        sent_message,
-                        None if edit_message else message,
-                    )
-                    active_screen_auxiliary_message_ids[screen_user_id] = [
-                        item.message_id for item in copied
-                    ]
-                return sent_message
-            media_url = candidate_url
-            media_is_video = candidate_is_video
-            break
-        if media_url:
-            media_urls = cloudinary_media_urls(media_url)
-            media_method = (
-                cloudinary_media_method(
-                    media_urls[0], "video" if media_is_video else "photo"
-                )
-                if media_urls
-                else "document"
-            )
-            if (
-                edit_message
-                and (message.photo or message.video)
-                and len(media_urls) == 1
-                and media_method in {"photo", "video"}
-            ):
-                sent_message = await edit_media_screen(
+            if screen_user_id is not None:
+                sent_message = await send_media_screen(
+                    bot,
                     message,
-                    media_url,
+                    screen_user_id,
+                    candidate_url,
                     text,
-                    "video" if media_is_video else "photo",
-                    parse_mode="HTML",
-                    reply_markup=markup,
+                    fallback,
+                    markup,
+                    edit_message=edit_message,
                 )
-            if sent_message is None:
+            else:
+                media_urls = cloudinary_media_urls(candidate_url)
                 sent_media = await send_cloudinary_media(
                     message,
-                    media_url,
-                    fallback="video" if media_is_video else "photo",
+                    media_urls[0] if media_urls else candidate_url,
+                    fallback=fallback,
                     caption=text,
                     parse_mode="HTML",
                     reply_markup=markup,
                 )
                 if sent_media:
                     sent_message = sent_media[0]
-                    auxiliary_message_ids = [
-                        item.message_id for item in sent_media[1:]
-                    ]
-        elif edit_message and (message.photo or message.video):
-            sent_message = await message.edit_caption(
-                caption=text, parse_mode="HTML", reply_markup=markup
+            if sent_message is not None:
+                if screen_user_id is not None:
+                    remember_shop_screen(screen_user_id, sent_message)
+                return sent_message
+            media_unavailable = True
+
+        if screen_user_id is not None:
+            active_screen_media_references.pop(screen_user_id, None)
+        if media_unavailable:
+            text += "\n\n" + copy(
+                language,
+                "⚠️ មិនអាចបង្ហាញរូបភាពបានទេ។",
+                "⚠️ The image could not be displayed.",
             )
-        elif not edit_message:
+        if not edit_message:
             sent_message = await message.answer(
                 text, parse_mode="HTML", reply_markup=markup
             )
@@ -5135,10 +5537,7 @@ def register_handlers(
                 sent_message,
                 message if not edit_message else None,
             )
-            if auxiliary_message_ids:
-                active_screen_auxiliary_message_ids[
-                    screen_user_id
-                ] = auxiliary_message_ids
+            remember_shop_screen(screen_user_id, sent_message)
         return sent_message
 
     @router.callback_query(F.data.startswith("qty:"))
@@ -5460,7 +5859,7 @@ def register_handlers(
                     "មិនអាចទាញយកការកំណត់ជំនួយបានទេ។",
                     "Could not load support settings.",
                 ),
-                reply_markup=keyboard([back_button(language=language)]),
+                reply_markup=keyboard([back_button("account", language)]),
             )
             return
         if support_username:
@@ -5473,7 +5872,7 @@ def register_handlers(
                         url=f"https://t.me/{support_username.lstrip('@')}",
                     )
                 ],
-                back_button(language=language),
+                back_button("account", language),
             ]
             await callback.message.edit_text(
                 copy(language, "សូមទាក់ទងក្រុមជំនួយ៖", "Contact support:"),
@@ -5486,7 +5885,7 @@ def register_handlers(
                     "សូមទាក់ទងអ្នកគ្រប់គ្រងហាង។",
                     "Please contact the store administrator.",
                 ),
-                reply_markup=keyboard([back_button(language=language)]),
+                reply_markup=keyboard([back_button("account", language)]),
             )
 
     @router.callback_query(F.data == "admin")
@@ -7330,7 +7729,24 @@ def register_handlers(
             return
         raw_text = message.text or ""
         text = raw_text.strip()
-        if text.casefold().startswith("/start"):
+        command = telegram_command_name(text)
+        if command in {"/help", "/menu"}:
+            language = await safe_user_language(store, message.from_user.id)
+            if command == "/help":
+                await message.answer(
+                    copy(
+                        language,
+                        "ប្រើប៊ូតុងខាងក្រោមដើម្បីរកទំនិញ មើលការបញ្ជាទិញ ឬទាក់ទងជំនួយ។ អ្នកអាចប្រើ /start ដើម្បីបើកហាងឡើងវិញ និង /menu ដើម្បីបង្ហាញម៉ឺនុយ។",
+                        "Use the buttons below to browse products, view orders, or contact support. Use /start to reopen the shop or /menu to show the main menu.",
+                    ),
+                    reply_markup=menu(settings, message.from_user.id, language),
+                )
+            else:
+                await send_welcome(
+                    message, store, settings, language, immediate=True
+                )
+            return
+        if command == "/start":
             language = user_language_cache.get(
                 message.from_user.id,
                 normalize_language(message.from_user.language_code),

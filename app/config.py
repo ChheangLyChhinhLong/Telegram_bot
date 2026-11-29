@@ -1,7 +1,7 @@
 from functools import lru_cache
 from urllib.parse import urlsplit
 
-from pydantic import model_validator
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -25,8 +25,8 @@ class Settings(BaseSettings):
     khqrpay_webhook_url: str = ""
     public_base_url: str = ""
     stock_encryption_key: str = ""
-    poll_interval_seconds: int = 20
-    port: int = 10000
+    poll_interval_seconds: int = Field(default=20, gt=0)
+    port: int = Field(default=10000, ge=1, le=65535)
 
     @model_validator(mode="after")
     def require_khqrpay_key(self) -> "Settings":
@@ -34,6 +34,11 @@ class Settings(BaseSettings):
             raise ValueError(
                 "Configure KHQRPAY_ABA_KEY or KHQRPAY_BAKONG_KEY"
             )
+        return self
+
+    @model_validator(mode="after")
+    def validate_admin_ids(self) -> "Settings":
+        self.admin_ids
         return self
 
     @property
@@ -54,7 +59,19 @@ class Settings(BaseSettings):
 
     @property
     def admin_ids(self) -> set[int]:
-        return {int(value.strip()) for value in self.telegram_admin_ids.split(",") if value.strip()}
+        admin_ids: set[int] = set()
+        for value in self.telegram_admin_ids.split(","):
+            value = value.strip()
+            if not value:
+                continue
+            try:
+                admin_id = int(value)
+            except ValueError as exc:
+                raise ValueError("TELEGRAM_ADMIN_IDS must contain only numeric Telegram IDs") from exc
+            if admin_id <= 0:
+                raise ValueError("TELEGRAM_ADMIN_IDS must contain positive Telegram IDs")
+            admin_ids.add(admin_id)
+        return admin_ids
 
     @property
     def app_base_url(self) -> str | None:
