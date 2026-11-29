@@ -1737,6 +1737,8 @@ async def edit_media_screen(
             reason in error
             for reason in (
                 "message can't be edited",
+                "message media can't be edited",
+                "media can't be edited",
                 "message to edit not found",
             )
         ):
@@ -5093,18 +5095,15 @@ def register_handlers(
                 and len(media_urls) == 1
                 and media_method in {"photo", "video"}
             ):
-                media = (
-                    InputMediaVideo(media=media_url, caption=text, parse_mode="HTML")
-                    if media_method == "video"
-                    else InputMediaPhoto(
-                        media=media_url, caption=text, parse_mode="HTML"
-                    )
-                )
-                sent_message = await message.edit_media(
-                    media=media,
+                sent_message = await edit_media_screen(
+                    message,
+                    media_url,
+                    text,
+                    "video" if media_is_video else "photo",
+                    parse_mode="HTML",
                     reply_markup=markup,
                 )
-            else:
+            if sent_message is None:
                 sent_media = await send_cloudinary_media(
                     message,
                     media_url,

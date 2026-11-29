@@ -2037,6 +2037,37 @@ def test_edit_media_screen_updates_existing_photo_without_replacing_message():
     asyncio.run(run_test())
 
 
+@pytest.mark.parametrize(
+    "telegram_error",
+    [
+        "message can't be edited",
+        "message to edit not found",
+        "message media can't be edited",
+        "media can't be edited",
+    ],
+)
+def test_edit_media_screen_falls_back_for_uneditable_messages(telegram_error):
+    async def run_test():
+        message = SimpleNamespace(
+            photo=[object()],
+            video=None,
+            edit_media=AsyncMock(
+                side_effect=TelegramBadRequest(Mock(), telegram_error)
+            ),
+        )
+
+        result = await edit_media_screen(
+            message,
+            "https://res.cloudinary.com/cloud/image/upload/welcome.png",
+            "Updated welcome",
+            "photo",
+        )
+
+        assert result is None
+
+    asyncio.run(run_test())
+
+
 def test_edit_text_message_can_send_reply_for_user_text_input():
     async def run_test():
         message = SimpleNamespace(answer=AsyncMock(), edit_text=AsyncMock())
