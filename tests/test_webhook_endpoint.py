@@ -11,6 +11,8 @@ from app import main
 
 def test_webhook_hides_missing_secret_configuration(monkeypatch):
     monkeypatch.setattr(main.settings, "khqrpay_webhook_secret", "")
+    monkeypatch.setattr(main.settings, "khqrpay_aba_webhook_secret", "")
+    monkeypatch.setattr(main.settings, "khqrpay_bakong_webhook_secret", "")
 
     response = TestClient(main.app).post("/webhook/khqrpay", json={})
 
