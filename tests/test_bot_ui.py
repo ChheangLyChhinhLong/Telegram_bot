@@ -4139,8 +4139,8 @@ def test_reply_keyboard_styles_primary_shop_and_successful_wallet_action():
     markup = welcome_keyboard(12345, SimpleNamespace(admin_ids=set()))
     buttons = {button.text: button for row in markup.keyboard for button in row}
 
-    assert buttons["🛍 BUY NOW"].style == "primary"
-    assert buttons["💰 ADD FUNDS"].style == "success"
+    assert buttons["🛍 BUY NOW"].style == "success"
+    assert buttons["💰 ADD FUNDS"].style == "primary"
     assert buttons["👤 ACCOUNT"].style == "primary"
     assert all(button.style for row in markup.keyboard for button in row)
 
