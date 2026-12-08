@@ -138,8 +138,16 @@ BOT_SETTING_LABELS = {
         "Group/Channel ទទួលដំណឹងស្តុក",
     ),
     "order_notification_chat_ids": (
-        "Order log chats (groups/channels)",
-        "Group/Channel ទទួល Order Log",
+        "Wallet deposit and legacy order fallback chats",
+        "Group/Channel Wallet និង Order Log ចាស់ (fallback)",
+    ),
+    "customer_order_notification_chat_ids": (
+        "Customer order log chats (groups/channels)",
+        "Group/Channel Order Log អតិថិជន",
+    ),
+    "reseller_order_notification_chat_ids": (
+        "Reseller order log chats (groups/channels)",
+        "Group/Channel Order Log Reseller",
     ),
 }
 BOT_SETTING_SECTIONS = {
@@ -156,7 +164,12 @@ BOT_SETTING_SECTIONS = {
     "notifications": (
         "🔔 Notifications",
         "🔔 ការជូនដំណឹង",
-        ("stock_notification_chat_ids", "order_notification_chat_ids"),
+        (
+            "stock_notification_chat_ids",
+            "order_notification_chat_ids",
+            "customer_order_notification_chat_ids",
+            "reseller_order_notification_chat_ids",
+        ),
     ),
 }
 
@@ -1287,13 +1300,23 @@ async def broadcast_destinations(
 ) -> list[int | str]:
     users = await store.stock_notification_users()
     configured = await store.bot_settings(
-        ("stock_notification_chat_ids", "order_notification_chat_ids")
+        (
+            "stock_notification_chat_ids",
+            "order_notification_chat_ids",
+            "customer_order_notification_chat_ids",
+            "reseller_order_notification_chat_ids",
+        )
     )
     destinations: dict[str, int | str] = {}
     for user in users:
         telegram_id = int(user["telegram_id"])
         destinations[str(telegram_id)] = telegram_id
-    for setting_key in ("stock_notification_chat_ids", "order_notification_chat_ids"):
+    for setting_key in (
+        "stock_notification_chat_ids",
+        "order_notification_chat_ids",
+        "customer_order_notification_chat_ids",
+        "reseller_order_notification_chat_ids",
+    ):
         for raw_chat_id in configured.get(setting_key, "").split(","):
             value = raw_chat_id.strip()
             if not value:
@@ -2247,9 +2270,9 @@ def welcome_keyboard(user_id: int, settings: Settings) -> ReplyKeyboardMarkup:
         [
             [
                 KeyboardButton(text="👤 ACCOUNT", style="primary"),
-                KeyboardButton(text="💰 ADD FUNDS", style="success"),
+                KeyboardButton(text="💰 ADD FUNDS", style="primary"),
             ],
-            [KeyboardButton(text="🛍 BUY NOW", style="primary")],
+            [KeyboardButton(text="🛍 BUY NOW", style="success")],
         ]
     )
     return ReplyKeyboardMarkup(keyboard=rows, resize_keyboard=True, is_persistent=True)
@@ -2791,15 +2814,17 @@ async def notify_order_success(
     bot: Bot, store: Store, settings: Settings, order_id: str
 ) -> None:
     try:
-        destinations_setting = (
-            (await store.bot_settings(("order_notification_chat_ids",)))
-            .get("order_notification_chat_ids", "")
-            .strip()
+        notification_settings = await store.bot_settings(
+            (
+                "order_notification_chat_ids",
+                "customer_order_notification_chat_ids",
+                "reseller_order_notification_chat_ids",
+            )
         )
     except Exception:
         logger.exception("Could not load order notification settings")
         return
-    if not destinations_setting:
+    if not any(notification_settings.values()):
         return
     try:
         order = await store.order_notification_details(order_id)
@@ -2849,6 +2874,17 @@ async def notify_order_success(
     reseller_order = (
         Decimal(str(order["total"])) == reseller_price * quantity
     )
+    order_log_key = (
+        "reseller_order_notification_chat_ids"
+        if reseller_order
+        else "customer_order_notification_chat_ids"
+    )
+    destinations_setting = (
+        notification_settings.get(order_log_key, "").strip()
+        or notification_settings.get("order_notification_chat_ids", "").strip()
+    )
+    if not destinations_setting:
+        return
     price_type = "Reseller Price" if reseller_order else "Regular Price"
     reference = order.get("transaction_id") or order["id"]
     key_lines = "\n".join(
@@ -8122,7 +8158,12 @@ def register_handlers(
                     )
                 elif (
                     target_id
-                    in {"stock_notification_chat_ids", "order_notification_chat_ids"}
+                    in {
+                        "stock_notification_chat_ids",
+                        "order_notification_chat_ids",
+                        "customer_order_notification_chat_ids",
+                        "reseller_order_notification_chat_ids",
+                    }
                     and len(value) > 2000
                 ):
                     raise InputValidationError(

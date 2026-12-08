@@ -315,6 +315,8 @@ def test_broadcast_destinations_deduplicates_users_and_notification_chats():
                 return_value={
                     "stock_notification_chat_ids": "123,-1001,@shop",
                     "order_notification_chat_ids": "-1001,@orders",
+                    "customer_order_notification_chat_ids": "-1002,@customers",
+                    "reseller_order_notification_chat_ids": "-1003,@resellers",
                 }
             ),
         )
@@ -325,6 +327,10 @@ def test_broadcast_destinations_deduplicates_users_and_notification_chats():
             -1001,
             "@shop",
             "@orders",
+            -1002,
+            "@customers",
+            -1003,
+            "@resellers",
         ]
 
     asyncio.run(run_test())
@@ -678,6 +684,14 @@ def test_bot_setting_section_resolves_all_settings_to_their_screen():
     assert bot_setting_section("install_group_url") == "shop"
     assert bot_setting_section("stock_notification_chat_ids") == "notifications"
     assert bot_setting_section("order_notification_chat_ids") == "notifications"
+    assert (
+        bot_setting_section("customer_order_notification_chat_ids")
+        == "notifications"
+    )
+    assert (
+        bot_setting_section("reseller_order_notification_chat_ids")
+        == "notifications"
+    )
 
 
 def test_welcome_sends_the_new_shop_keyboard_and_saves_profile():
@@ -4139,8 +4153,8 @@ def test_reply_keyboard_styles_primary_shop_and_successful_wallet_action():
     markup = welcome_keyboard(12345, SimpleNamespace(admin_ids=set()))
     buttons = {button.text: button for row in markup.keyboard for button in row}
 
-    assert buttons["🛍 BUY NOW"].style == "primary"
-    assert buttons["💰 ADD FUNDS"].style == "success"
+    assert buttons["🛍 BUY NOW"].style == "success"
+    assert buttons["💰 ADD FUNDS"].style == "primary"
     assert buttons["👤 ACCOUNT"].style == "primary"
     assert all(button.style for row in markup.keyboard for button in row)
 
@@ -5511,6 +5525,47 @@ def test_order_success_notification_sends_order_details_to_configured_group_and_
         assert "2026-10-20 16:35:00 (Asia/Phnom_Penh)" in text
         assert "បង់ប្រាក់រួចរាល់ &amp; ប្រគល់ទំនិញ រួចរាល់" in text
         assert bot.send_message.await_args.kwargs["parse_mode"] == "HTML"
+
+    asyncio.run(run_test())
+
+
+def test_order_success_notification_routes_customer_and_reseller_orders_separately():
+    async def run_test():
+        base_order = {
+            "id": "order-123",
+            "chat_id": 123456789,
+            "quantity": 1,
+            "total": "1.00",
+            "transaction_id": "txn_abc123456",
+            "created_at": "2026-10-20T09:35:00+00:00",
+            "product": {"name": "Robux", "price": "2.00", "reseller_price": "1.00"},
+            "customer": {"first_name": "Buyer"},
+            "credentials": [],
+        }
+        notification_settings = {
+            "customer_order_notification_chat_ids": "-1001",
+            "reseller_order_notification_chat_ids": "-1002",
+        }
+
+        for total, expected_chat_id, expected_price_type in (
+            ("2.00", -1001, "Regular Price"),
+            ("1.00", -1002, "Reseller Price"),
+        ):
+            order = {**base_order, "total": total}
+            bot = SimpleNamespace(send_message=AsyncMock())
+            store = SimpleNamespace(
+                order_notification_details=AsyncMock(return_value=order),
+                bot_settings=AsyncMock(return_value=notification_settings),
+            )
+
+            await notify_order_success(
+                bot, store, SimpleNamespace(stock_encryption_key=""), "order-123"
+            )
+
+            assert [call.args[0] for call in bot.send_message.await_args_list] == [
+                expected_chat_id
+            ]
+            assert expected_price_type in bot.send_message.await_args.args[1]
 
     asyncio.run(run_test())
 
