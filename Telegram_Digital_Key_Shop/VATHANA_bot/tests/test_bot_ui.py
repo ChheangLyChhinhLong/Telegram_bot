@@ -44,6 +44,7 @@ from app.bot import (
     order_history_text,
     parse_broadcast_buttons,
     parse_telegram_post_link,
+    payment_quota_error_message,
     parse_wallet_deposit_amount,
     encode_telegram_content_reference,
     notify_order_success,
@@ -2182,6 +2183,19 @@ def test_wallet_schema_error_detection_only_matches_missing_wallet_tables():
     assert "SQL Editor" not in customer_message
     assert "Supabase" not in admin_message
     assert "Supabase" not in customer_message
+
+
+def test_payment_quota_error_message_identifies_provider_monthly_limit():
+    error = RuntimeError("KHQRPay error: monthly_request_limit_reached")
+
+    assert payment_quota_error_message("en", error) == (
+        "The payment provider's monthly request limit has been reached. "
+        "Choose another available payment method or contact the store administrator."
+    )
+    assert payment_quota_error_message("km", error).startswith(
+        "សេវាទូទាត់បានដល់កម្រិតសំណើប្រចាំខែហើយ។"
+    )
+    assert payment_quota_error_message("en", RuntimeError("temporary error")) is None
 
 
 def test_wallet_balance_defaults_to_zero_when_supabase_returns_no_row_or_response():
