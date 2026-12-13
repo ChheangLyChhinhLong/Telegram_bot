@@ -1016,6 +1016,16 @@ def wallet_error_message(language: str) -> str:
     )
 
 
+def payment_quota_error_message(language: str, error: Exception) -> str | None:
+    if "monthly_request_limit_reached" not in str(error).casefold():
+        return None
+    return copy(
+        language,
+        "សេវាទូទាត់បានដល់កម្រិតសំណើប្រចាំខែហើយ។ សូមជ្រើសវិធីទូទាត់ផ្សេង ប្រសិនបើមាន ឬទាក់ទងអ្នកគ្រប់គ្រងហាង។",
+        "The payment provider's monthly request limit has been reached. Choose another available payment method or contact the store administrator.",
+    )
+
+
 def parse_wallet_deposit_amount(amount_text: str, language: str = "km") -> Decimal:
     try:
         amount = Decimal(amount_text.strip())
@@ -5067,7 +5077,7 @@ def register_handlers(
             sent = await start_wallet_deposit(
                 callback.from_user, amount, language, payments.default_method()
             )
-        except Exception:
+        except Exception as exc:
             logger.exception(
                 "Could not start wallet deposit for Telegram user %s",
                 callback.from_user.id,
@@ -5075,7 +5085,8 @@ def register_handlers(
             await send_replacing_screen(
                 callback.message,
                 callback.from_user.id,
-                wallet_error_message(language),
+                payment_quota_error_message(language, exc)
+                or wallet_error_message(language),
                 reply_markup=welcome_keyboard(callback.from_user.id, settings),
             )
         else:
@@ -5107,7 +5118,7 @@ def register_handlers(
             sent = await start_wallet_deposit(
                 callback.from_user, amount, language, payment_method
             )
-        except Exception:
+        except Exception as exc:
             logger.exception(
                 "Could not start wallet deposit for Telegram user %s",
                 callback.from_user.id,
@@ -5115,7 +5126,8 @@ def register_handlers(
             await send_replacing_screen(
                 callback.message,
                 callback.from_user.id,
-                wallet_error_message(language),
+                payment_quota_error_message(language, exc)
+                or wallet_error_message(language),
                 reply_markup=welcome_keyboard(callback.from_user.id, settings),
             )
         else:
@@ -5661,7 +5673,7 @@ def register_handlers(
                 payment_url,
                 payment_method,
             )
-        except Exception:
+        except Exception as exc:
             logger.exception(
                 "Could not create checkout for Telegram user %s", callback.from_user.id
             )
@@ -5669,7 +5681,8 @@ def register_handlers(
                 await store.release_order(str(order["id"]))
             await edit_text_message(
                 callback.message,
-                copy(
+                payment_quota_error_message(language, exc)
+                or copy(
                     language,
                     "មិនអាចបង្កើតការទូទាត់បានទេ។ សូមព្យាយាមម្ដងទៀត។",
                     "Could not create payment. Please try again.",
@@ -7896,7 +7909,7 @@ def register_handlers(
                     language,
                     payments.default_method(),
                 )
-            except Exception:
+            except Exception as exc:
                 logger.exception(
                     "Could not start custom wallet deposit for Telegram user %s",
                     message.from_user.id,
@@ -7904,7 +7917,8 @@ def register_handlers(
                 await send_replacing_screen(
                     message,
                     message.from_user.id,
-                    wallet_error_message(language),
+                    payment_quota_error_message(language, exc)
+                    or wallet_error_message(language),
                 )
                 return
             pending_wallet_amount.discard(message.from_user.id)

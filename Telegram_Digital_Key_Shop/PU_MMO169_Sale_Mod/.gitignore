@@ -1,0 +1,6 @@
+.env
+.env copy
+.venv/
+__pycache__/
+.pytest_cache/
+*.py[cod]

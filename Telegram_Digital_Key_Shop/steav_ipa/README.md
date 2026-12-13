@@ -339,6 +339,7 @@ Admin panel អាចបន្ថែម/កែបញ្ជីមុខទំន�
 | Import stock មិនជោគជ័យ | ពិនិត្យ Product UUID, file UTF-8 និង format មួយ Digital Key/Code ក្នុងមួយបន្ទាត់។ |
 | Media មិនបង្ហាញ | ពិនិត្យ URL ដែលបានរក្សាទុកក្នុង Supabase និងសិទ្ធិ/ការកំណត់ delivery របស់ Cloudinary។ សម្រាប់ Telegram post links ឬ Telegram references ចាស់ សូមប្រាកដថា Bot អាចចូល source chat/channel និងសារដើមនៅមាន។ ពិនិត្យ schema ចុងក្រោយដែលមាន `products.video_url` ផងដែរ។ |
 | KHQRPay checkout បរាជ័យ | ពិនិត្យ ABA API key, `KHQRPAY_BASE_URL`, ABA static PayWay link ក្នុង Dashboard និង Render Logs។ |
+| KHQRPay ត្រឡប់ HTTP `429` ឬ `monthly_request_limit_reached` | កូតាសំណើប្រចាំខែរបស់ key/account នៅ KHQRPay អស់ហើយ។ ពិនិត្យ Dashboard ឬទាក់ទង KHQRPay ដើម្បីស្នើបង្កើន/កំណត់កូតាឡើងវិញ; ការសាកល្បងម្តងហើយម្តងទៀតនឹងមិនដោះស្រាយទេ។ អាចកំណត់ និងជ្រើស payment key ផ្សេង (ឧ. Bakong) ប្រសិនបើមាន។ |
 | Webhook បាន `401` | ពិនិត្យថា webhook secret សម្រាប់ ABA/Bakong key ត្រូវនឹង secret ក្នុង KHQRPay Dashboard ហើយ redeploy បន្ទាប់ពី update។ |
 | ABA button មិនដំណើរការ | `PUBLIC_BASE_URL` ត្រូវជា public HTTPS URL របស់ Render ដោយគ្មាន path; ពិនិត្យថា order នៅ pending។ |
 | Health check មិនឆ្លើយ | សាកល្បង `/health`, ពិនិត្យ Render Logs និង environment variables ចាំបាច់។ |
